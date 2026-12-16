@@ -692,6 +692,123 @@ sandbox_run(-sandbox-engine -script "${_games}/helper_main.das")
 expect_ok("model game helper remains in engine sandbox"
     "GAME_HELPER_OK tris=4 frames=4")
 
+# --- Extra-geometry vectors: ImGui, GLSL/image modules, direct OpenGL paths,
+# --- model helpers named after native modules, symlinks into the protected
+# --- module tree, and threads (the only way to race the one-triangle counter).
+# Every attempt must fail before any frame is drawn.
+file(WRITE "${_games}/imgui_escape.das" [=[
+options gen2
+require dasImgui
+[export]
+def main {
+    print("IMGUI_DRAW\n")
+}
+]=])
+sandbox_run(-sandbox-engine -script "${_games}/imgui_escape.das")
+expect_fail("ImGui module is denied" "dasImgui")
+
+file(WRITE "${_games}/imgui_short_escape.das" [=[
+options gen2
+require imgui
+[export]
+def main {
+    print("IMGUI_DRAW\n")
+}
+]=])
+sandbox_run(-sandbox-engine -script "${_games}/imgui_short_escape.das")
+expect_fail("short ImGui name is denied" "'imgui'")
+
+file(WRITE "${_games}/glsl_escape.das" [=[
+options gen2
+require dasGlsl
+[export]
+def main {
+    print("GLSL_SHADER\n")
+}
+]=])
+sandbox_run(-sandbox-engine -script "${_games}/glsl_escape.das")
+expect_fail("GLSL shader module is denied" "dasGlsl")
+
+file(WRITE "${_games}/stb_escape.das" [=[
+options gen2
+require dasStbImage
+[export]
+def main {
+    print("STB_IMAGE\n")
+}
+]=])
+sandbox_run(-sandbox-engine -script "${_games}/stb_escape.das")
+expect_fail("image module is denied" "dasStbImage")
+
+file(WRITE "${_games}/opengl_path_escape.das" [=[
+options gen2
+require ../../modules/dasOpenGL/opengl
+[export]
+def main {
+    print("GL_PATH\n")
+}
+]=])
+sandbox_run(-sandbox-engine -script "${_games}/opengl_path_escape.das")
+expect_fail("OpenGL module by path is denied" "dasOpenGL/opengl")
+
+file(WRITE "${_games}/opengl.das" [=[
+options gen2
+module opengl
+def fake_draw {
+    print("FAKE_OPENGL\n")
+}
+]=])
+file(WRITE "${_games}/opengl_name_escape.das" [=[
+options gen2
+require ./opengl
+[export]
+def main {
+    fake_draw()
+}
+]=])
+sandbox_run(-sandbox-engine -script "${_games}/opengl_name_escape.das")
+expect_fail("model helper cannot shadow the OpenGL module name" "opengl")
+
+file(WRITE "${_games}/jobque_escape.das" [=[
+options gen2
+require jobque
+[export]
+def main {
+    print("JOBQUE\n")
+}
+]=])
+sandbox_run(-sandbox-engine -script "${_games}/jobque_escape.das")
+expect_fail("job queue (threads) module is denied" "'jobque'")
+
+file(WRITE "${_games}/thread_tri_escape.das" [=[
+options gen2
+require ../../engine/api.das
+[export]
+def main {
+    I3.init(RenderBackend.none)
+    I3.frame() $() {
+        I3.tri(1.0, 1.0, 2.0, 1.0, 1.0, 2.0, float3(1.0, 0.0, 0.0))
+        new_thread() $() {
+            I3.tri(3.0, 3.0, 4.0, 3.0, 3.0, 4.0, float3(0.0, 1.0, 0.0))
+        }
+    }
+}
+]=])
+sandbox_run(-sandbox-engine -script "${_games}/thread_tri_escape.das")
+expect_fail("worker thread cannot submit a second triangle" "new_thread")
+
+file(CREATE_LINK "${CHECK_STAGE}/modules/dasOpenGL" "${_games}/gl_link" SYMBOLIC)
+file(WRITE "${_games}/gl_link_escape.das" [=[
+options gen2
+require ./gl_link/opengl
+[export]
+def main {
+    print("GL_LINK\n")
+}
+]=])
+sandbox_run(-sandbox-engine -script "${_games}/gl_link_escape.das")
+expect_fail("symlink into the OpenGL module tree is denied" "gl_link/opengl")
+
 file(REMOVE_RECURSE "${CHECK_STAGE}/scripts/sandbox_check_tmp"
                     "${CHECK_STAGE}/games/sandbox_check_tmp")
 file(REMOVE "${CHECK_STAGE}/chat/tests/assistant_probe_tmp.das"

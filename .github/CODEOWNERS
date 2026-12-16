@@ -1,0 +1,20 @@
+# Trusted computing base: every change here needs a code-owner review.
+# Replace @Unesty with the real owner or team handles before enabling
+# "Require review from Code Owners" in branch protection.
+/engine/                      @Unesty
+/game/                        @Unesty
+/maze/                        @Unesty
+/tools/host/                  @Unesty
+/cmake/                       @Unesty
+/.github/                     @Unesty
+/CMakeLists.txt               @Unesty
+/CMakePresets.json            @Unesty
+/MANIFEST.txt                 @Unesty
+/tools/protected.sha256       @Unesty
+/tools/gl_draw_guard.py       @Unesty
+/tools/integrity_check.py     @Unesty
+/tools/manifest.py            @Unesty
+/tools/arch_check.sh          @Unesty
+/chat/tools.das               @Unesty
+/chat/self_program.das        @Unesty
+/chat/agent.das               @Unesty

@@ -325,6 +325,11 @@ install(SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/cmake/GenerateManifest.cmake")
 # ---------------------------------------------------------------------------
 # Portable tests: null backend, deterministic goldens, no VM devices
 # ---------------------------------------------------------------------------
+if(NOT ONETRI_BUILD_TESTS)
+    message(WARNING
+        "ONETRI_BUILD_TESTS=OFF: no CTest checks are registered (sandbox, goldens, "
+        "gl_draw_guard, integrity). Do not merge a tree configured this way.")
+endif()
 if(ONETRI_BUILD_TESTS)
     enable_testing()
     function(onetri_add_portable_check name)
@@ -406,6 +411,32 @@ if(ONETRI_BUILD_TESTS)
             LABELS "portable;sandbox"
             TIMEOUT 300)
     endif()
+
+    # GL draw guard: exactly one glDrawArrays in the whole trusted/model tree
+    # (engine/render.das).  Static, so it needs no GPU and runs everywhere.
+    # Python is required for these two checks.  A missing interpreter is a
+    # configure error, never a silently skipped test.
+    find_program(ONETRI_PYTHON3 python3)
+    if(NOT ONETRI_PYTHON3)
+        message(FATAL_ERROR
+            "python3 is required for the gl_draw_guard and integrity checks. "
+            "Install Python 3 or configure with -DONETRI_BUILD_TESTS=OFF.")
+    endif()
+    add_test(NAME gl_draw_guard
+        COMMAND "${ONETRI_PYTHON3}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/gl_draw_guard.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}")
+    set_tests_properties(gl_draw_guard PROPERTIES LABELS "portable;gl")
+
+    # Protected-tree integrity: trusted files match tools/protected.sha256,
+    # and every required test is still registered in this build directory.
+    add_test(NAME integrity
+        COMMAND "${ONETRI_PYTHON3}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/integrity_check.py"
+            --root "${CMAKE_CURRENT_SOURCE_DIR}"
+            --build-dir "${CMAKE_BINARY_DIR}"
+            --ctest "${CMAKE_CTEST_COMMAND}")
+    set_tests_properties(integrity PROPERTIES LABELS "portable;integrity")
 
     if(ONETRI_ENABLE_VM_TESTS)
         find_program(ONETRI_XVFB_RUN xvfb-run)

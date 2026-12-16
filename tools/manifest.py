@@ -15,7 +15,7 @@ OUT = os.path.join(ROOT, "MANIFEST.txt")
 # Build/install/staging directories are products, not source inputs.  The
 # names below cover both the legacy VM layout and CMake out-of-tree builds.
 EXCLUDE_DIRS = {
-    "sdk", "verify", "release", "web", "__pycache__", ".cache",
+    ".git", "sdk", "verify", "release", "web", "__pycache__", ".cache",
     "build", "builds", "cmake-build-debug", "cmake-build-release",
     "_build", "CMakeFiles", "runs", ".selftest_tmp", ".mock_tmp",
 }

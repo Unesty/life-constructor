@@ -1,0 +1,31 @@
+# Required status check for protected branches.  It must be enforced in the
+# repository settings (branch protection), otherwise it does not block merges.
+name: verify
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ python3
+
+      - name: Protected-tree integrity (before build)
+        run: python3 tools/integrity_check.py
+
+      - name: Configure with tests enabled
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DONETRI_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --parallel 2
+
+      - name: CTest (includes sandbox, goldens, gl_draw_guard, integrity)
+        run: ctest --test-dir build --output-on-failure
