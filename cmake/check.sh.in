@@ -1,0 +1,28 @@
+#!/bin/sh
+# OneTri / Forest Maze - portable self-verification (null backend only).
+set -eu
+cd "$(dirname "$0")"
+if [ -d "@ONETRI_RUNTIME_LIBDIR@" ]; then
+    LD_LIBRARY_PATH="$PWD/@ONETRI_RUNTIME_LIBDIR@${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export LD_LIBRARY_PATH
+fi
+fail() { echo "ONETRI CHECK FAILED: $1"; exit 1; }
+
+OUT=$(@ONETRI_MAIN_PREFIX@ -- -selftest 2>&1) || fail "engine selftest crashed"
+echo "$OUT" | grep -q "SELFTEST RESULT OK" || { echo "$OUT" | tail -5; fail "engine selftest"; }
+
+OUT=$(@ONETRI_MAZE_PREFIX@ -- -selftest 2>&1) || fail "maze selftest crashed"
+echo "$OUT" | grep -q "MZTEST RESULT OK" || { echo "$OUT" | tail -5; fail "maze selftest"; }
+
+OUT=$(@ONETRI_CHAT_PREFIX@ -- -selftest 2>&1) || fail "chat selftest crashed"
+echo "$OUT" | grep -q "CHAT SELFTEST RESULT OK" || { echo "$OUT" | tail -5; fail "chat selftest"; }
+
+OUT=$(@ONETRI_MAIN_PREFIX@ -- -backend null -max-frames 1000 -click-frame 30,60 -mouse-x 1279 -mouse-y 400 2>&1) || fail "onetri golden crashed"
+echo "$OUT" | grep -q "POLYCHECK tris 1000 frames 1000" || { echo "$OUT"; fail "onetri polycheck"; }
+echo "$OUT" | grep -q "STATE gs=5 score=0 lives=3 kills=0 wave=1 grazes=0 bullets=3 enemies=4" || { echo "$OUT"; fail "onetri golden"; }
+
+OUT=$(@ONETRI_MAZE_PREFIX@ -- -backend null -auto-solve -seed 7 -max-frames 9000 2>&1) || fail "maze golden crashed"
+echo "$OUT" | grep -q "POLYCHECK tris 7177 frames 7177" || { echo "$OUT"; fail "maze polycheck"; }
+echo "$OUT" | grep -q "STATE px=2.1 py=4.5 yaw=6.2 won=1 time=79.0 frames=7177 seed=7" || { echo "$OUT"; fail "maze golden"; }
+
+echo "ONETRI PORTABLE CHECK OK"

@@ -1,0 +1,747 @@
+// OneTri Android host - native build, NO HTML/WebView anywhere.
+// One shared library (libonetri.so) in an APK that declares
+// android.app.NativeActivity (android:hasCode=false). It contains:
+//   - the daScript interpreter runtime (static, WITH the compiler, so the
+//     device compiles engine/app.das from the bundled sources on first run
+//     and caches the module tree in the app files directory);
+//   - the dasAudio module (miniaudio: AAudio/OpenSLES on Android);
+//   - the dasOpenGL module (the native GLES3 binding, same as the web build);
+//   - the dasStbImage modules (opengl_boost requires the native stbimage);
+//   - our GLFW-shaped native module backed by NativeActivity + EGL + touch,
+//     so the game code (require glfw/glfw_boost) runs unmodified;
+//   - a minimal host mirroring the daslang CLI compile_and_run flow.
+//
+// Everything runs on the android_native_app_glue thread (android_main):
+// the game loop is one blocking call, and input/lifecycle events are pumped
+// inside our glfwPollEvents / glfwSwapBuffers / glfwCreateWindow shims via
+// ALooper_pollAll(0) - the standard single-thread NativeActivity pattern.
+// No threads of ours, no SharedArrayBuffer, no JSPI needed on a native
+// platform. Modules resolve through the bundled onetri.das_project
+// (module_get), the native modules are linked into this monolith.
+#ifdef ONETRI_DESKTOP_HARNESS
+// desktop verification harness: the SAME module set and compile flow as the
+// device, on Linux (no KVM in the build sandbox, so no Android emulator -
+// this harness IS the self-test for the native build)
+#include <unistd.h>
+#include <sys/stat.h>
+#include <cmath>
+#include <cstring>
+#include <string>
+#include <vector>
+#include <cstdio>
+#include <cstdlib>
+#include <cstdarg>
+#ifdef ONETRI_GL_HARNESS
+// GL harness: real EGL/GLES on an Xvfb window (mesa llvmpipe or any host
+// GLES via LD_LIBRARY_PATH) - the actual rendering self-test
+#include <EGL/egl.h>
+#include <GLES3/gl3.h>
+#include <X11/Xlib.h>
+// X11 poisons the das headers (Bool, None, Status macros)
+#undef Bool
+#undef None
+#undef Status
+#undef True
+#undef False
+#endif
+#else
+#include <android_native_app_glue.h>
+#include <EGL/egl.h>
+#include <GLES3/gl3.h>
+#include <android/log.h>
+#include <android/asset_manager.h>
+#include <android/native_activity.h>
+#include <android/native_window.h>
+#include <unistd.h>
+#include <pthread.h>
+#include <sys/stat.h>
+#include <cmath>
+#include <cstring>
+#include <string>
+#endif
+
+#include "daScript/daScript.h"
+#include "daScript/daScriptModule.h"
+#include "daScript/ast/ast_handle.h"
+#include "daScript/ast/dyn_modules.h"
+#include "daScript/ast/ast_serializer.h"
+#include "daScript/misc/sysos.h"
+#include "daScript/misc/das_common.h"
+#include "dasAudio.h"
+#include "dasOpenGL.h"
+#include "dasStbImage.h"
+
+#ifdef ONETRI_DESKTOP_HARNESS
+static void ot_log(const char * fmt, ...) {
+    va_list ap; va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    fprintf(stderr, "\n");
+    va_end(ap);
+}
+#define LOGI(...) ot_log(__VA_ARGS__)
+#define LOGE(...) ot_log(__VA_ARGS__)
+#else
+#define LOGI(...) ((void)__android_log_print(ANDROID_LOG_INFO,  "onetri", __VA_ARGS__))
+#define LOGE(...) ((void)__android_log_print(ANDROID_LOG_ERROR, "onetri", __VA_ARGS__))
+#endif
+
+struct GLFWwindow;
+struct GLFWmonitor;
+
+// file access factory - a GLOBAL-scope function in the compiler lib
+// (ast_parse.cpp), not inside namespace das
+das::FileAccessPtr get_file_access(char *pak);
+
+// opaque window handles as das external types (the macro opens namespace
+// das itself; both the declaration and the implementation live here)
+MAKE_EXTERNAL_TYPE_FACTORY(GLFWwindow, GLFWwindow)
+MAKE_EXTERNAL_TYPE_FACTORY(GLFWmonitor, GLFWmonitor)
+IMPLEMENT_EXTERNAL_TYPE_FACTORY(GLFWwindow, GLFWwindow)
+IMPLEMENT_EXTERNAL_TYPE_FACTORY(GLFWmonitor, GLFWmonitor)
+
+// ============================================================================
+// GLFW-shaped backend: NativeActivity + EGL GLES3 + touch as mouse
+// (harness mode: the same shims over a stub backend - compile-verify only)
+// ============================================================================
+namespace onetri {
+
+#ifdef ONETRI_DESKTOP_HARNESS
+// stand-in for android_app: the shared module shims only test
+// g_app && g_app->window / g_app->destroyRequested
+struct ot_dummy_app { int window = 0; int destroyRequested = 0; };
+static ot_dummy_app *g_app = nullptr;   // always null on the harness
+static bool g_egl_ok = true;
+#ifdef ONETRI_GL_HARNESS
+static EGLDisplay g_dpy = EGL_NO_DISPLAY;
+static EGLContext g_ctx = EGL_NO_CONTEXT;
+static EGLSurface g_sfc = EGL_NO_SURFACE;
+static Display *g_xd = nullptr;
+static Window g_xw = 0;
+static int g_hframe = 0;   // frames since present started
+#endif
+static bool g_touch_down = false;
+static double g_mouse_x = 640.0, g_mouse_y = 400.0;
+static bool g_back_down = false;
+static bool g_user_close = false;
+static double g_start = 0.0;
+static const int GAME_W = 1280, GAME_H = 800;
+static double now_sec() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return double(ts.tv_sec) + double(ts.tv_nsec) * 1e-9;
+}
+static void poll_once() {}
+#ifdef ONETRI_GL_HARNESS
+static void glh_save_shot() {
+    char name[80];
+    snprintf(name, sizeof(name), "/home/user/onetri/verify/glharness_%03d.ppm", g_hframe / 100);
+    FILE *f = fopen(name, "wb");
+    if (!f) return;
+    std::vector<uint8_t> px(size_t(GAME_W) * GAME_H * 4);
+    glReadPixels(0, 0, GAME_W, GAME_H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    fprintf(f, "P6\n%d %d\n255\n", GAME_W, GAME_H);
+    std::vector<uint8_t> rgb(size_t(GAME_W) * GAME_H * 3);
+    for (int i = 0; i < GAME_W * GAME_H; i++) {
+        rgb[i*3+0] = px[i*4+0]; rgb[i*3+1] = px[i*4+1]; rgb[i*3+2] = px[i*4+2];
+    }
+    fwrite(rgb.data(), 1, rgb.size(), f);
+    fclose(f);
+    unsigned char c[4] = {0,0,0,0};
+    glReadPixels(GAME_W/2, GAME_H/2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, c);
+    fprintf(stderr, "GLH shot %s err=0x%x center=(%d,%d,%d,%d)\n", name,
+            (unsigned)glGetError(), c[0], c[1], c[2], c[3]);
+}
+static bool egl_init_for_window() {
+    g_xd = XOpenDisplay(nullptr);
+    if (!g_xd) { fprintf(stderr, "GLH: no X display\n"); return false; }
+    g_dpy = eglGetDisplay((EGLNativeDisplayType)g_xd);
+    if (!eglInitialize(g_dpy, nullptr, nullptr)) { fprintf(stderr, "GLH: eglInitialize fail 0x%x\n", eglGetError()); return false; }
+    const EGLint cfg_attr[] = {
+        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8,
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE };
+    EGLConfig cfg; EGLint n = 0;
+    if (!eglChooseConfig(g_dpy, cfg_attr, &cfg, 1, &n) || n < 1) { fprintf(stderr, "GLH: no config\n"); return false; }
+    g_xw = XCreateSimpleWindow(g_xd, DefaultRootWindow(g_xd), 0, 0, GAME_W, GAME_H, 0, 0, 0);
+    XMapWindow(g_xd, g_xw); XFlush(g_xd);
+    g_sfc = eglCreateWindowSurface(g_dpy, cfg, (EGLNativeWindowType)g_xw, nullptr);
+    if (g_sfc == EGL_NO_SURFACE) { fprintf(stderr, "GLH: surface fail 0x%x\n", eglGetError()); return false; }
+    const EGLint ctx_attr[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
+    g_ctx = eglCreateContext(g_dpy, cfg, EGL_NO_CONTEXT, ctx_attr);
+    if (g_ctx == EGL_NO_CONTEXT) { fprintf(stderr, "GLH: ctx fail 0x%x\n", eglGetError()); return false; }
+    eglMakeCurrent(g_dpy, g_sfc, g_sfc, g_ctx);
+    g_egl_ok = true;
+    fprintf(stderr, "GLH: egl ready %s\n", (const char *)glGetString(GL_RENDERER));
+    return true;
+}
+#else
+static bool egl_init_for_window() { return true; }
+#endif
+static void egl_kill_surface() {}
+static bool egl_swap() { return true; }
+#else
+static android_app *g_app = nullptr;
+static EGLDisplay g_dpy = EGL_NO_DISPLAY;
+static EGLContext g_ctx = EGL_NO_CONTEXT;
+static EGLSurface g_sfc = EGL_NO_SURFACE;
+static bool g_egl_ok = false;
+static int g_win_w = 0, g_win_h = 0;
+static int g_vp_x = 0, g_vp_y = 0, g_vp_w = 0, g_vp_h = 0; // letterbox viewport
+static bool g_touch_down = false;
+static double g_mouse_x = 640.0, g_mouse_y = 400.0; // game space (1280x800)
+static bool g_back_down = false;
+static bool g_user_close = false;
+static double g_start = 0.0;
+
+static const int GAME_W = 1280, GAME_H = 800;
+
+static double now_sec() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return double(ts.tv_sec) + double(ts.tv_nsec) * 1e-9;
+}
+
+static void compute_viewport() {
+    if (g_win_w <= 0 || g_win_h <= 0) return;
+    double sx = double(g_win_w) / GAME_W, sy = double(g_win_h) / GAME_H;
+    double s = sx < sy ? sx : sy;
+    g_vp_w = int(std::floor(GAME_W * s));
+    g_vp_h = int(std::floor(GAME_H * s));
+    g_vp_x = (g_win_w - g_vp_w) / 2;
+    g_vp_y = (g_win_h - g_vp_h) / 2;
+}
+
+static bool egl_init_for_window() {
+    if (g_egl_ok) return true;
+    if (!g_app || !g_app->window) return false;
+    g_dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if (g_dpy == EGL_NO_DISPLAY) return false;
+    if (!eglInitialize(g_dpy, nullptr, nullptr)) return false;
+    const EGLint cfg_attr[] = {
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+        EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
+        EGL_NONE };
+    EGLConfig cfg = nullptr;
+    EGLint n = 0;
+    if (!eglChooseConfig(g_dpy, cfg_attr, &cfg, 1, &n) || n < 1) return false;
+    const EGLint ctx_attr[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
+    g_ctx = eglCreateContext(g_dpy, cfg, EGL_NO_CONTEXT, ctx_attr);
+    if (g_ctx == EGL_NO_CONTEXT) return false;
+    g_sfc = eglCreateWindowSurface(g_dpy, cfg, g_app->window, nullptr);
+    if (g_sfc == EGL_NO_SURFACE) return false;
+    if (!eglMakeCurrent(g_dpy, g_sfc, g_sfc, g_ctx)) return false;
+    g_win_w = ANativeWindow_getWidth(g_app->window);
+    g_win_h = ANativeWindow_getHeight(g_app->window);
+    compute_viewport();
+    g_egl_ok = true;
+    glViewport(g_vp_x, g_vp_y, g_vp_w, g_vp_h);
+    LOGI("egl ready win=%dx%d viewport=%d,%d %dx%d",
+         g_win_w, g_win_h, g_vp_x, g_vp_y, g_vp_w, g_vp_h);
+    return true;
+}
+
+static void egl_kill_surface() {
+    if (g_dpy != EGL_NO_DISPLAY) {
+        eglMakeCurrent(g_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        if (g_sfc != EGL_NO_SURFACE) { eglDestroySurface(g_dpy, g_sfc); g_sfc = EGL_NO_SURFACE; }
+        if (g_ctx != EGL_NO_CONTEXT) { eglDestroyContext(g_dpy, g_ctx); g_ctx = EGL_NO_CONTEXT; }
+    }
+    g_egl_ok = false;
+}
+
+// pump activity/input events without blocking; called from the game's
+// poll points (the loop itself is a blocking native call)
+static void poll_once() {
+    int events;
+    android_poll_source *source;
+    int ident = ALooper_pollAll(0, nullptr, &events, (void **)&source);
+    if (ident >= 0 && source && g_app) source->process(g_app, source);
+}
+
+static void map_touch(int win_x, int win_y) {
+    double gx = (win_x - g_vp_x) / double(g_vp_w ? g_vp_w : 1) * GAME_W;
+    double gy = (win_y - g_vp_y) / double(g_vp_h ? g_vp_h : 1) * GAME_H;
+    g_mouse_x = gx < 0 ? 0 : (gx > GAME_W - 1 ? GAME_W - 1 : gx);
+    g_mouse_y = gy < 0 ? 0 : (gy > GAME_H - 1 ? GAME_H - 1 : gy);
+}
+
+static int32_t on_input(android_app *, AInputEvent *ev) {
+    int32_t type = AInputEvent_getType(ev);
+    if (type == AINPUT_EVENT_TYPE_MOTION) {
+        int32_t action = AMotionEvent_getAction(ev) & AMOTION_EVENT_ACTION_MASK;
+        if (action == AMOTION_EVENT_ACTION_DOWN || action == AMOTION_EVENT_ACTION_MOVE) {
+            map_touch(int(AMotionEvent_getX(ev, 0)), int(AMotionEvent_getY(ev, 0)));
+            if (action == AMOTION_EVENT_ACTION_DOWN) g_touch_down = true;
+        } else if (action == AMOTION_EVENT_ACTION_UP || action == AMOTION_EVENT_ACTION_CANCEL) {
+            map_touch(int(AMotionEvent_getX(ev, 0)), int(AMotionEvent_getY(ev, 0)));
+            g_touch_down = false;
+        }
+        return 1;
+    }
+    if (type == AINPUT_EVENT_TYPE_KEY) {
+        int32_t code = AKeyEvent_getKeyCode(ev);
+        if (code == AKEYCODE_BACK) {
+            int32_t action = AKeyEvent_getAction(ev);
+            g_back_down = (action == AKEY_EVENT_ACTION_DOWN);
+            if (action == AKEY_EVENT_ACTION_UP) g_user_close = true; // back = ESC
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void on_cmd(android_app *, int32_t cmd) {
+    switch (cmd) {
+    case APP_CMD_INIT_WINDOW:
+        if (!egl_init_for_window()) LOGE("egl init failed");
+        break;
+    case APP_CMD_TERM_WINDOW:
+        egl_kill_surface();
+        break;
+    default: break;
+    }
+}
+#endif // ONETRI_DESKTOP_HARNESS
+
+} // namespace onetri
+
+// ============================================================================
+// das native module "glfw" - the GLFW surface glfw_boost and the game use
+// ============================================================================
+namespace das {
+
+static int32_t  ot_glfw_init() { return 1; }
+static void     ot_glfw_terminate() {}
+static void     ot_glfw_window_hint(int, int) {}   // GLES3 always; hints ignored
+static GLFWwindow *ot_glfw_create_window(int, int, const char *, GLFWmonitor *, GLFWwindow *) {
+#ifdef ONETRI_GL_HARNESS
+    if (!onetri::egl_init_for_window()) {
+        fprintf(stderr, "GLH: egl init failed in createWindow\n");
+        return nullptr;
+    }
+    return reinterpret_cast<GLFWwindow *>(reinterpret_cast<void *>(intptr_t(0x1)));
+#else
+    // wait until the activity hands us a window (or the user leaves)
+    for (int i = 0; i < 1500 && !(onetri::g_app && onetri::g_app->window); i++) {
+        if (onetri::g_user_close) return nullptr;
+        usleep(20000);
+        onetri::poll_once();
+    }
+    if (!onetri::egl_init_for_window()) {
+        LOGE("egl init failed in createWindow");
+        return nullptr;
+    }
+    return reinterpret_cast<GLFWwindow *>(reinterpret_cast<void *>(intptr_t(0x1)));
+#endif
+}
+static void ot_glfw_make_context_current(GLFWwindow *) {}
+static int  ot_glfw_window_should_close(GLFWwindow *) {
+    return (onetri::g_user_close || (onetri::g_app && onetri::g_app->destroyRequested)) ? 1 : 0;
+}
+static void ot_glfw_poll_events() { onetri::poll_once(); }
+// ---- in-game framebuffer capture (the emulator's compositor screencap
+// returns garbage under TCG; read our own back buffer instead).
+// Self-test builds only (ONETRI_EMU_SELFTEST) - release builds compile
+// this to nothing.
+#if defined(ONETRI_EMU_SELFTEST) && !defined(ONETRI_DESKTOP_HARNESS)
+static void ot_save_shot() {
+    static int shot_no = 0;
+    if (shot_no >= 64 || !onetri::g_app) return;
+    char name[64];
+    snprintf(name, sizeof(name), "/shot%02d.ppm", shot_no++);
+    const int w = onetri::GAME_W, h = onetri::GAME_H;
+    std::vector<uint8_t> px(size_t(w) * h * 4);
+    static bool probed = false;
+    if (!probed) {
+        probed = true;
+        GLint fb = -1, vp[4] = {0,0,0,0};
+        glGetIntegerv(GL_FRAMEBUFFER_BINDING, &fb);
+        glGetIntegerv(GL_VIEWPORT, vp);
+        const unsigned char *cv = glGetString(GL_RENDERER);
+        LOGI("gl renderer=%s fb=%d vp=%d,%d,%dx%d", cv ? (const char*)cv : "?",
+             fb, vp[0], vp[1], vp[2], vp[3]);
+    }
+    unsigned char c[4] = {0,0,0,0};
+    glReadPixels(w/2, h/2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, c);
+    LOGI("probe center=%02x%02x%02x%02x err=%d", c[0], c[1], c[2], c[3], (int)glGetError());
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    GLenum err = glGetError();
+    if (err != GL_NO_ERROR) { LOGI("shot glerror %d", (int)err); return; }
+    std::vector<uint8_t> rgb(size_t(w) * h * 3);
+    for (int i = 0; i < w * h; i++) {
+        rgb[i*3+0] = px[i*4+0]; rgb[i*3+1] = px[i*4+1]; rgb[i*3+2] = px[i*4+2];
+    }
+    // internal copy + pullable external copy (Android/data/... on API 29
+    // is readable by adb)
+    std::string path = std::string(onetri::g_app->activity->internalDataPath) + name;
+    FILE *f = fopen(path.c_str(), "wb");
+    if (f) {
+        fprintf(f, "P6\n%d %d\n255\n", w, h);
+        fwrite(rgb.data(), 1, rgb.size(), f);
+        fclose(f);
+    }
+    std::string epath = std::string(onetri::g_app->activity->externalDataPath) + name;
+    FILE *ef = fopen(epath.c_str(), "wb");
+    if (ef) {
+        fprintf(ef, "P6\n%d %d\n255\n", w, h);
+        fwrite(rgb.data(), 1, rgb.size(), ef);
+        fclose(ef);
+    }
+    LOGI("shot saved %s", name);
+}
+#endif // !ONETRI_DESKTOP_HARNESS
+static void ot_glfw_swap_buffers(GLFWwindow *) {
+#if defined(ONETRI_GL_HARNESS)
+    static int shot1 = getenv("GLH_SHOT1") ? atoi(getenv("GLH_SHOT1")) : 200;
+    static int tap_f = getenv("GLH_TAP")    ? atoi(getenv("GLH_TAP"))    : 240;
+    static int shot2 = getenv("GLH_SHOT2") ? atoi(getenv("GLH_SHOT2")) : 300;
+    static int shot3 = getenv("GLH_SHOT3") ? atoi(getenv("GLH_SHOT3")) : -1;
+    static int end_f = getenv("GLH_END")   ? atoi(getenv("GLH_END"))   : 380;
+    onetri::g_hframe++;
+    // shot the title (scan on), then (late) the scan-off title with the
+    // idle spinner, tap LEFT (=> catching), shot the catching scene
+    if (onetri::g_hframe == shot1 || onetri::g_hframe == shot2 || onetri::g_hframe == shot3)
+        onetri::glh_save_shot();
+    if (onetri::g_hframe == tap_f) {
+        onetri::g_mouse_x = onetri::GAME_W * 0.25f;
+        onetri::g_mouse_y = onetri::GAME_H * 0.5f;
+        onetri::g_touch_down = true;
+        fprintf(stderr, "GLH sim tap left at frame %d\n", tap_f);
+    } else if (onetri::g_hframe == tap_f + 2) {
+        onetri::g_touch_down = false;
+    }
+    if (onetri::g_hframe >= end_f)
+        onetri::g_user_close = true;
+    if (onetri::g_egl_ok) {
+        GLenum resid = glGetError();
+        if (resid != GL_NO_ERROR)
+            fprintf(stderr, "GLH residual glerror 0x%x at frame %d\n", resid, onetri::g_hframe);
+        eglSwapBuffers(onetri::g_dpy, onetri::g_sfc);
+    }
+#elif defined(ONETRI_DESKTOP_HARNESS)
+    onetri::poll_once();
+#else
+    // while the surface is away (activity paused) wait, still pumping events
+    for (int i = 0; i < 500 && !onetri::g_egl_ok && !onetri::g_user_close; i++) {
+        onetri::poll_once();
+        usleep(20000);
+    }
+    if (onetri::g_egl_ok && onetri::g_dpy != EGL_NO_DISPLAY && onetri::g_sfc != EGL_NO_SURFACE) {
+#ifdef ONETRI_EMU_SELFTEST
+        // emulator self-test scaffolding: in-game framebuffer shots, a
+        // deterministic 45 s sim-tap (title -> catching), swap logging
+        static int frame_no = 0;
+        static bool prev_touch = false;
+        static double simt = -1.0;
+        frame_no++;
+        double t = onetri::now_sec() - onetri::g_start;
+        if (simt < 0 && t > 45.0) {
+            simt = t;
+            onetri::g_mouse_x = onetri::GAME_W * 0.25f;
+            onetri::g_mouse_y = onetri::GAME_H * 0.5f;
+            onetri::g_touch_down = true;
+            LOGI("sim tap left at %.1fs", t);
+        } else if (simt > 0 && t > simt + 0.3 && onetri::g_touch_down) {
+            onetri::g_touch_down = false;   // release after ~2 frames
+        }
+        bool click = onetri::g_touch_down && !prev_touch;
+        prev_touch = onetri::g_touch_down;
+        if (click) LOGI("click seen at %.1fs mouse=%.0f,%.0f", t,
+                        onetri::g_mouse_x, onetri::g_mouse_y);
+        if ((frame_no % 120 == 0) || click)
+            ot_save_shot();
+        static int swlog = 0;
+        if (swlog++ < 3) {
+            EGLBoolean rc = eglSwapBuffers(onetri::g_dpy, onetri::g_sfc);
+            LOGI("eglSwapBuffers rc=%d err=0x%x", (int)rc, (unsigned)eglGetError());
+        } else
+            eglSwapBuffers(onetri::g_dpy, onetri::g_sfc);
+#else
+        eglSwapBuffers(onetri::g_dpy, onetri::g_sfc);
+#endif
+    }
+#endif
+}
+static double ot_glfw_get_time() { return onetri::now_sec() - onetri::g_start; }
+static void ot_glfw_get_cursor_pos(GLFWwindow *, double *x, double *y) {
+    if (x) *x = onetri::g_mouse_x;
+    if (y) *y = onetri::g_mouse_y;
+}
+static int ot_glfw_get_mouse_button(GLFWwindow *, int btn) {
+    return btn == 0 && onetri::g_touch_down ? 1 : 0;
+}
+static int ot_glfw_get_key(GLFWwindow *, int key) {
+    return key == 256 && onetri::g_back_down ? 1 : 0;   // VK_ESCAPE = back button
+}
+static void ot_glfw_destroy_window(GLFWwindow *) {}
+static void ot_glfw_get_framebuffer_size(GLFWwindow *, int *w, int *h) {
+    if (w) *w = onetri::GAME_W;
+    if (h) *h = onetri::GAME_H;
+}
+
+class Module_glfw : public Module {
+protected:
+    bool initialized = false;
+public:
+    Module_glfw() : Module("glfw") {}
+    bool initDependencies() override {
+        if (initialized) return true;
+        initialized = true;
+        // the daslang builtin module registers as "$" - there is no module
+        // named "builtin", and require("builtin") returned nullptr making
+        // this init fail on device ("Unable to initialize some modules:
+        // glfw"). The generated modules just add the builtin library:
+        ModuleLibrary lib(this);
+        lib.addBuiltInModule();
+        LOGI("glfw module: registering externs");
+        addConstant<int>(*this, "GLFW_CONTEXT_VERSION_MAJOR", 0x00020004);
+        addConstant<int>(*this, "GLFW_CONTEXT_VERSION_MINOR", 0x00020005);
+        addConstant<int>(*this, "GLFW_OPENGL_PROFILE", 0x00022001);
+        addConstant<int>(*this, "GLFW_OPENGL_CORE_PROFILE", 0x00032001);
+        addConstant<int>(*this, "GLFW_OPENGL_COMPAT_PROFILE", 0x00032002);
+        addConstant<int>(*this, "GLFW_OPENGL_FORWARD_COMPAT", 0x00022003);
+        addConstant<int>(*this, "GLFW_CONTEXT_DEBUG", 0x00022006);
+        // opaque handle types need module-local annotations, exactly like the
+        // generated dasGLFW does (dasGLFW.dummy.add.inc) - makeHandleType looks
+        // them up in the owning module first
+        addAnnotation(new DummyTypeAnnotation("GLFWmonitor", "GLFWmonitor", 1, 1));
+        addAnnotation(new DummyTypeAnnotation("GLFWwindow", "GLFWwindow", 1, 1));
+        addExtern<DAS_BIND_FUN(ot_glfw_init)>(*this, lib, "glfwInit",
+            SideEffects::accessExternal, "ot_glfw_init");
+        addExtern<DAS_BIND_FUN(ot_glfw_terminate)>(*this, lib, "glfwTerminate",
+            SideEffects::modifyExternal, "ot_glfw_terminate");
+        addExtern<DAS_BIND_FUN(ot_glfw_window_hint)>(*this, lib, "glfwWindowHint",
+            SideEffects::accessExternal, "ot_glfw_window_hint");
+        addExtern<DAS_BIND_FUN(ot_glfw_create_window)>(*this, lib, "glfwCreateWindow",
+            SideEffects::accessExternal, "ot_glfw_create_window");
+        addExtern<DAS_BIND_FUN(ot_glfw_make_context_current)>(*this, lib, "glfwMakeContextCurrent",
+            SideEffects::accessExternal, "ot_glfw_make_context_current");
+        addExtern<DAS_BIND_FUN(ot_glfw_window_should_close)>(*this, lib, "glfwWindowShouldClose",
+            SideEffects::accessExternal, "ot_glfw_window_should_close");
+        addExtern<DAS_BIND_FUN(ot_glfw_poll_events)>(*this, lib, "glfwPollEvents",
+            SideEffects::modifyExternal, "ot_glfw_poll_events");
+        addExtern<DAS_BIND_FUN(ot_glfw_swap_buffers)>(*this, lib, "glfwSwapBuffers",
+            SideEffects::modifyExternal, "ot_glfw_swap_buffers");
+        addExtern<DAS_BIND_FUN(ot_glfw_get_time)>(*this, lib, "glfwGetTime",
+            SideEffects::accessExternal, "ot_glfw_get_time");
+        addExtern<DAS_BIND_FUN(ot_glfw_get_cursor_pos)>(*this, lib, "glfwGetCursorPos",
+            SideEffects::modifyExternal, "ot_glfw_get_cursor_pos");
+        addExtern<DAS_BIND_FUN(ot_glfw_get_mouse_button)>(*this, lib, "glfwGetMouseButton",
+            SideEffects::accessExternal, "ot_glfw_get_mouse_button");
+        addExtern<DAS_BIND_FUN(ot_glfw_get_key)>(*this, lib, "glfwGetKey",
+            SideEffects::accessExternal, "ot_glfw_get_key");
+        addExtern<DAS_BIND_FUN(ot_glfw_destroy_window)>(*this, lib, "glfwDestroyWindow",
+            SideEffects::accessExternal, "ot_glfw_destroy_window");
+        addExtern<DAS_BIND_FUN(ot_glfw_get_framebuffer_size)>(*this, lib, "glfwGetFramebufferSize",
+            SideEffects::accessExternal, "ot_glfw_get_framebuffer_size");
+        LOGI("glfw module: externs registered, init ok");
+        return true;
+    }
+    virtual ModuleAotType aotRequire(TextWriter &) const override {
+        return ModuleAotType::cpp;
+    }
+};
+REGISTER_MODULE_IN_NAMESPACE(Module_glfw, das);
+
+} // namespace das
+
+// static native modules pulled into this monolith (external "C" entry
+// points generated by REGISTER_MODULE_IN_NAMESPACE in each module .cpp)
+extern "C" das::Module * register_Module_Audio();
+extern "C" das::Module * register_Module_dasOpenGL();
+extern "C" das::Module * register_Module_StbImage();
+extern "C" das::Module * register_Module_Raster();
+extern "C" das::Module * register_Module_StbTrueType();
+extern "C" das::Module * register_Module_glfw();
+
+namespace onetri {
+
+#ifndef ONETRI_DESKTOP_HARNESS
+// ============================================================================
+// stdout/stderr -> logcat
+// ============================================================================
+static int g_logcat_pipe[2] = { -1, -1 };
+static void *logcat_thread_fn(void *) {
+    char buf[1024];
+    ssize_t n;
+    while ((n = read(g_logcat_pipe[0], buf, sizeof(buf) - 1)) > 0) {
+        buf[n] = 0;
+        char *p = buf, *nl;
+        while ((nl = strchr(p, '\n'))) { *nl = 0; if (*p) LOGI("%s", p); p = nl + 1; }
+        if (*p) LOGI("%s", p);
+    }
+    return nullptr;
+}
+static void redirect_stdio_to_logcat() {
+    if (pipe(g_logcat_pipe) != 0) return;
+    dup2(g_logcat_pipe[1], STDOUT_FILENO);
+    dup2(g_logcat_pipe[1], STDERR_FILENO);
+    static pthread_t th;
+    pthread_create(&th, nullptr, logcat_thread_fn, nullptr);
+}
+
+// ============================================================================
+// asset extraction: the APK assets/ IS the das_root tree
+// (daslib, modules, engine, game, models, sounds, onetri.das_project).
+// dirlist.txt lists every staged file (AAssetDir cannot recurse); copied
+// once into the app files directory.
+// ============================================================================
+static void mkdirs(const std::string &p) {
+    std::string cur;
+    size_t i = 0;
+    while (i < p.size()) {
+        size_t j = p.find('/', i);
+        if (j == std::string::npos) j = p.size();
+        cur = p.substr(0, j);
+        if (!cur.empty()) mkdir(cur.c_str(), 0775);
+        i = j + 1;
+    }
+}
+
+static void extract_assets(android_app *app) {
+    std::string base = app->activity->internalDataPath;
+    mkdirs(base);
+    std::string marker = base + "/assets_done.txt";
+    struct stat st;
+    if (stat(marker.c_str(), &st) == 0) { LOGI("assets already extracted"); return; }
+    AAssetManager *am = app->activity->assetManager;
+    AAsset *ld = AAssetManager_open(am, "dirlist.txt", AASSET_MODE_BUFFER);
+    if (!ld) { LOGE("no dirlist.txt asset"); return; }
+    const char *data = (const char *)AAsset_getBuffer(ld);
+    off_t len = AAsset_getLength(ld);
+    std::string list(data, len);
+    AAsset_close(ld);
+    size_t pos = 0;
+    int n = 0;
+    while (pos <= list.size()) {
+        size_t e = list.find('\n', pos);
+        if (e == std::string::npos) e = list.size();
+        std::string path = list.substr(pos, e - pos);
+        while (!path.empty() && (path.back() == '\r' || path.back() == '\n')) path.pop_back();
+        if (!path.empty()) {
+            std::string dst = base + "/" + path;
+            std::string dir = dst.substr(0, dst.find_last_of('/'));
+            if (!dir.empty()) mkdirs(dir);
+            AAsset *a = AAssetManager_open(am, path.c_str(), AASSET_MODE_STREAMING);
+            if (a) {
+                FILE *f = fopen(dst.c_str(), "wb");
+                if (f) {
+                    char buf[65536];
+                    int r;
+                    while ((r = AAsset_read(a, buf, sizeof(buf))) > 0) fwrite(buf, 1, r, f);
+                    fclose(f);
+                    n++;
+                }
+                AAsset_close(a);
+            } else {
+                LOGE("asset missing: %s", path.c_str());
+            }
+        }
+        if (e == list.size()) break;
+        pos = e + 1;
+    }
+    LOGI("extracted %d asset files", n);
+    FILE *f = fopen(marker.c_str(), "w");
+    if (f) { fprintf(f, "done\n"); fclose(f); }
+}
+#endif // ONETRI_DESKTOP_HARNESS
+
+static int run_game(const std::string &base, const std::vector<std::string> &extra_args) {
+    using namespace das;
+    // the daslang CLI registration order: builtins, static modules, Initialize
+    register_builtin_modules();
+    NEED_MODULE(Module_Audio);
+    NEED_MODULE(Module_dasOpenGL);
+    NEED_MODULE(Module_StbImage);
+    NEED_MODULE(Module_Raster);
+    NEED_MODULE(Module_StbTrueType);
+    NEED_MODULE(Module_glfw);
+    Module::Initialize();
+    chdir(base.c_str());
+    setDasRoot(base);
+    g_start = onetri::now_sec();
+
+    TextWriter tout;
+    int exitCode = 1;
+    // modules resolve through the bundled project file (its module_get maps
+    // glfw/opengl/glsl/audio requires onto the assets tree)
+    auto access = get_file_access("onetri.das_project");
+    ModuleFileCache moduleCache;
+    ModuleGroup dummyGroup;
+    CodeOfPolicies policies;
+    policies.persistent_heap = true;
+    moduleCache.install(ModuleFileCache::defaultPath("engine/app.das", "", ""),
+                        ModuleFileCache::defaultPath("engine/app.das", "", ""), false);
+    // the "emscripten" user argument makes dasGlsl emit "#version 300 es"
+    // shaders (GLES3 for the EGL context); the game's parse_cli ignores it
+    std::vector<char *> argv;
+    argv.push_back((char *)"onetri");
+    argv.push_back((char *)"engine/app.das");
+    argv.push_back((char *)"--");
+    argv.push_back((char *)"emscripten");
+    for (auto &a : extra_args) argv.push_back((char *)a.c_str());
+    setCommandLineArguments(int(argv.size()), argv.data());
+
+    auto program = compileDaScript("engine/app.das", access, tout, dummyGroup, policies);
+    if (!program) { LOGE("no program"); return 1; }
+    if (program->failed()) {
+        for (auto &err : program->errors)
+            LOGE("%s", reportError(err.at, err.what, err.extra, err.fixme, err.cerr).c_str());
+        return 1;
+    }
+    auto pctx = SimulateWithErrReport(program, tout);
+    if (!pctx) { LOGE("simulate failed"); return 1; }
+    auto fn = pctx->findFunction("main");
+    if (!fn) { LOGE("main not found"); return 1; }
+    pctx->restart();
+    pctx->evalWithCatch(fn, nullptr);
+    if (auto ex = pctx->getException()) {
+        LOGE("EXCEPTION: %s at %s", ex, pctx->exceptionAt.describe().c_str());
+        return 1;
+    }
+    LOGI("program finished");
+    return 0;
+}
+
+} // namespace onetri
+
+#ifdef ONETRI_DESKTOP_HARNESS
+// harness entry: argv[1] = das root (the staged assets tree), the rest are
+// passed to the game's parse_cli (e.g. -backend null -max-frames 60)
+int main(int argc, char **argv) {
+    if (argc < 2) { fprintf(stderr, "usage: harness <das_root> [game args...]\n"); return 2; }
+    std::string base = argv[1];
+    std::vector<std::string> extra;
+    for (int i = 2; i < argc; i++) extra.push_back(argv[i]);
+    int rc = onetri::run_game(base, extra);
+    // module teardown balance (the CLI does the same)
+    das::Module::Shutdown(true, true);
+    return rc;
+}
+#else
+extern "C" void android_main(android_app *app) {
+    app->onAppCmd = onetri::on_cmd;
+    app->onInputEvent = onetri::on_input;
+    onetri::redirect_stdio_to_logcat();
+    onetri::g_app = app;
+    onetri::g_start = onetri::now_sec();
+    int events;
+    android_poll_source *source;
+    // pump until the activity hands us a window
+    while (!app->destroyRequested && !onetri::g_user_close && !app->window) {
+        int ident = ALooper_pollAll(-1, nullptr, &events, (void **)&source);
+        if (ident >= 0 && source) source->process(app, source);
+    }
+    if (app->window && !app->destroyRequested && !onetri::g_user_close) {
+        onetri::extract_assets(app);
+        onetri::run_game(app->activity->internalDataPath, {});
+        ANativeActivity_finish(app->activity);
+    }
+    // keep the poll loop alive until the system destroys the activity
+    while (!app->destroyRequested) {
+        int ident = ALooper_pollAll(-1, nullptr, &events, (void **)&source);
+        if (ident >= 0 && source) source->process(app, source);
+    }
+}
+#endif

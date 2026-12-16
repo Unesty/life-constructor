@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>daslang run frame</title>
+<!-- OneTri adaptation of the daslang.io playground run frame (Apache-2.0,
+     https://github.com/GaijinEntertainment/daScript). Changes: the runtime
+     glue lives in runtime/ and the wasm binary ships gzipped; the drawing
+     buffer is pinned to the game's fixed 1280x800 design. -->
+<!--
+  The playground's execution sandbox. One program per frame, ever.
+
+  The playground used to call Module.callMain() repeatedly inside a single wasm
+  instance, so every run inherited the previous run's world: registered daslang
+  modules, GL objects, globals. That is fine until a run FAILS — a program that
+  throws inside init() unwinds past main()'s cleanup, so Module::Shutdown() never
+  runs, and the next run trips the duplicate-module guard
+  (DAS_FATAL_ERROR "Module 'x' already created"). One bad sample poisoned the
+  whole session, and since a playground exists to run broken code, that was the
+  normal case rather than an edge case.
+
+  Restarting is what makes this structural: the parent throws the frame away and
+  builds a new one, so no error path can leak state because there is no state to
+  leak. It also gives the parent a kill switch for a hung program (previously a
+  wedged program locked the whole tab) and disposes of the canvas and its WebGL
+  context for free.
+
+  Everything the runtime touches lives in here: Module, MEMFS, the canvas, the
+  pthread pool, the AudioContext. The parent owns the editor and the output pane
+  and talks to this frame only over postMessage.
+-->
+<style>
+    /* Opaque body, NOT transparent: under the playground's cross-origin isolation the
+       browser composites this document on an opaque white backing, so "transparent"
+       never reveals the parent's black frame — any area the canvas doesn't cover
+       renders WHITE (seen as a white L around a 512px program in a column-wide frame). */
+    html, body { margin: 0; padding: 0; height: 100%; background: #000; overflow: hidden; }
+    /* Fill the frame exactly: the parent sizes the frame to the drawing buffer's
+       aspect, so 100%/100% scales without distorting. !important because
+       emscripten's GLFW writes an inline width/height onto the canvas. */
+    /* Opaque backdrop, as the pre-frame page gave the bare canvas. Belt-and-braces
+       behind the alpha:false context: nothing translucent should reach compositing. */
+    #canvas {
+        display: block;
+        width: 100% !important;
+        height: 100% !important;
+        border: 0;
+        outline: none;
+        background: #000;
+    }
+</style>
+<canvas id="canvas" width="640" height="480" tabindex="-1"></canvas>
+<script src="wasm-gate.js"></script>
+<script>
+(function () {
+    "use strict";
+
+    var PARENT = window.parent;
+    var canvas = document.getElementById("canvas");
+
+    // (The canvas is NOT restyled here on purpose. Emscripten's GLFW stamps the program's
+    // window size onto it as an inline "width: Npx !important", and fighting that stamp is
+    // what made the CSS box disagree with the drawing buffer — the program then rendered at
+    // one size while the browser delivered mouse events in another. dasGlfw's glfwPollEvents
+    // now reconciles the window size to this frame's box every frame, so the stamp already
+    // IS the frame's size and there is nothing to undo.)
+
+    function post(msg) {
+        try { PARENT.postMessage(msg, window.location.origin); } catch (e) { /* parent gone */ }
+    }
+
+    // Feed for the parent's fps badge. Counts animation frames in which the PROGRAM
+    // drew, not raw rAF ticks: a threaded program (the path tracer) leaves rAF firing
+    // at display rate while presenting well under one frame a second, and reporting
+    // 60 there would hide exactly the interpreter-vs-wasm gap the badge exists to show.
+    (function installFpsMeter() {
+        var drew = false, frames = 0, last = performance.now();
+        var DRAWS = ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced", "drawRangeElements"];
+        [window.WebGLRenderingContext, window.WebGL2RenderingContext].forEach(function (ctor) {
+            if (!ctor || !ctor.prototype) return;
+            DRAWS.forEach(function (name) {
+                var original = ctor.prototype[name];
+                if (typeof original !== "function") return;
+                ctor.prototype[name] = function () { drew = true; return original.apply(this, arguments); };
+            });
+        });
+        (function tick() {
+            if (drew) { frames++; drew = false; }
+            var now = performance.now();
+            if (now - last >= 500) {
+                post({ type: "fps", value: frames * 1000 / (now - last) });
+                frames = 0;
+                last = now;
+            }
+            requestAnimationFrame(tick);
+        })();
+    })();
+
+    // dasAudio creates an AudioContext deep inside the wasm run, after the click's
+    // synchronous frame, so browsers would leave it suspended. Wrap the constructor
+    // before daslang_static.js loads. The parent's Run click grants sticky
+    // activation, which is inherited here, so resume() is permitted.
+    (function installAudioUnlock() {
+        var OrigAC = window.AudioContext || window.webkitAudioContext;
+        if (!OrigAC) return;
+        var ctxs = new Set();
+        var Wrapped = function () {
+            var c = new OrigAC(...arguments);
+            ctxs.add(c);
+            try { c.resume(); } catch (e) {}
+            return c;
+        };
+        Wrapped.prototype = OrigAC.prototype;
+        window.AudioContext = Wrapped;
+        if (window.webkitAudioContext) window.webkitAudioContext = Wrapped;
+        var resumeAll = function () {
+            ctxs.forEach(function (c) {
+                if (c.state === "closed") ctxs.delete(c);
+                else if (c.state === "suspended") c.resume().catch(function () {});
+            });
+        };
+        ["pointerdown", "keydown", "click"].forEach(function (e) {
+            document.addEventListener(e, resumeAll, true);
+        });
+    })();
+
+    // Reveal the canvas the instant ANY program asks it for a WebGL context. This
+    // is program-driven rather than flag-driven, so pasted and edited code gets it
+    // too, not just samples tagged graphics in data.json.
+    // The drawing buffer rides along so the parent can shape the frame to it
+    // instead of assuming 4:3 — a program that opens a 16:9 window then renders
+    // undistorted, and the aspect correction in its shaders stays honest.
+    // The game renders a fixed 1280x800 design; the runtime's frame-box
+    // reconcile would shrink the drawing buffer to the CSS box and the
+    // picture would land outside it. The buffer stays 1280x800; the CSS
+    // box scales it visually.
+    (function () {
+        var d = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, "width");
+        Object.defineProperty(canvas, "width", {
+            get: function () { return d.get.call(canvas); },
+            set: function () { d.set.call(canvas, 1280); },
+            configurable: true
+        });
+        var dh = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, "height");
+        Object.defineProperty(canvas, "height", {
+            get: function () { return dh.get.call(canvas); },
+            set: function () { dh.set.call(canvas, 800); },
+            configurable: true
+        });
+    })();
+
+    var origGetContext = canvas.getContext.bind(canvas);
+    canvas.getContext = function (type, attrs) {
+        if (/webgl/i.test(String(type))) {
+            post({ type: "canvas-visible", width: canvas.width, height: canvas.height });
+            // Opaque drawing buffer. A WebGL context defaults to alpha:true, so the
+            // framebuffer's alpha channel takes part in page compositing — and any pass
+            // blending with SRC_ALPHA (the samples' planar shadows do) LOWERS alpha exactly
+            // where it draws, turning those pixels translucent so they get pulled toward
+            // the backdrop instead of staying dark. Forced here rather than per sample: it
+            // holds for every program regardless of what GLFW asked for.
+            var gl = origGetContext(type, Object.assign({}, attrs, { alpha: false }));
+            watchGlErrors(gl);
+            // headless E2E: one lossless PNG of the real framebuffer, taken
+            // inside the draw that produced it (the compositor would only
+            // show the single polygon this frame drew)
+            if (gl && typeof gl.drawArrays === "function" && !gl.__shotHook) {
+                gl.__shotHook = true;
+                var origDraw = gl.drawArrays.bind(gl);
+                var hookFrame = 0;
+                gl.drawArrays = function (mode, first, count) {
+                    origDraw(mode, first, count);
+                    hookFrame++;
+                    if (hookFrame === 480) {
+                        try { window.__shotDataUrl = gl.canvas.toDataURL("image/png"); }
+                        catch (e) { window.__shotDataUrl = "err " + e.message; }
+                    }
+                };
+            }
+            return gl;
+        }
+        return origGetContext.apply(canvas, arguments);
+    };
+
+    // Surface GL errors in the output pane. A failed GL call does not throw and does not
+    // stop the program: it sets an error flag and the call does nothing. The browser logs
+    // that to its own devtools console, which is generated by the browser itself and
+    // cannot be intercepted from the page — so to a playground user the only evidence is
+    // a black rectangle. The MSAA sample lost half its image this way, and the console
+    // had named the cause exactly ("GL_INVALID_OPERATION: glBlitFramebuffer ... format ...
+    // don't match") for as long as anyone cared to look.
+    //
+    // Caveat, deliberate: glGetError CLEARS the flag it reads, so a program checking
+    // errors itself would race with this poll. No daslang sample does, and a named
+    // failure beats a silent one in a teaching tool.
+    var GL_ERRS = {
+        0x0500: "GL_INVALID_ENUM", 0x0501: "GL_INVALID_VALUE", 0x0502: "GL_INVALID_OPERATION",
+        0x0505: "GL_OUT_OF_MEMORY", 0x0506: "GL_INVALID_FRAMEBUFFER_OPERATION",
+        0x9242: "CONTEXT_LOST_WEBGL"
+    };
+    function watchGlErrors(gl) {
+        if (!gl || typeof gl.getError !== "function") return;
+        var reported = {};      // once per distinct code — the same bad call runs every frame
+        var frames = 0;
+        (function poll() {
+            // Stop once the program is gone; the frame is torn down per run anyway.
+            if (!gl || (gl.isContextLost && gl.isContextLost())) return;
+            var code = gl.getError();
+            if (code !== 0 && !reported[code]) {
+                reported[code] = true;
+                post({ type: "stderr", text: "GL error: " + (GL_ERRS[code] || ("0x" + code.toString(16))) +
+                    " (frame " + frames + "). The call was ignored — see the browser console for the API and reason.\n" });
+            }
+            frames++;
+            requestAnimationFrame(poll);
+        })();
+    }
+
+    window.Module = {
+        canvas: canvas,
+        // Threaded build: pthread workers resolve their script from
+        // mainScriptUrlOrBlob. Name it explicitly — document.currentScript is null
+        // under some load paths, and the pool would otherwise spawn Worker(undefined).
+        mainScriptUrlOrBlob: "runtime/daslang_static.js",
+        // One compile per page: the parent compiles the runtime wasm once and
+        // every frame instantiates that module — instances share the machine
+        // code, so a frame costs an instantiation, not a 40MB compile. (The
+        // pthread pool was already sharing it inside a frame: workers do
+        // `new WebAssembly.Instance(wasmModule, …)` from the module this hook
+        // hands to `done`.) A parent that predates the protocol never acks, so
+        // after a short wait the frame compiles for itself — streaming first,
+        // then the ArrayBuffer ladder the emscripten glue carries, so a server
+        // without the wasm MIME type degrades to a warning, not a dead frame.
+        instantiateWasm: function (imports, done) {
+            var settled = false, acked = false;
+            function fail(message) {
+                var explanation = dasWasmGate.explain(message);
+                post({ type: "aborted", message: message + (explanation ? " - " + explanation : "") });
+            }
+            function onModuleMsg(ev) {
+                if (ev.origin !== window.location.origin) return;
+                var m = ev.data;
+                if (!m || typeof m !== "object") return;
+                if (m.type === "wasm-module-pending") { acked = true; return; }
+                if (m.type !== "wasm-module" || settled) return;
+                settled = true;
+                window.removeEventListener("message", onModuleMsg);
+                if (m.module) {
+                    WebAssembly.instantiate(m.module, imports).then(
+                        function (instance) { done(instance, m.module); },
+                        function (e) { fail("wasm instantiate failed: " + e); }
+                    );
+                } else {
+                    fail("wasm compile failed: " + (m.error || "unknown error"));
+                }
+            }
+            window.addEventListener("message", onModuleMsg);
+            post({ type: "need-wasm-module" });
+            setTimeout(function () {
+                if (settled || acked) return;
+                settled = true;
+                window.removeEventListener("message", onModuleMsg);
+                (async function () {
+                        var r = await fetch("runtime/daslang_static.wasm.gz");
+                        if (!r.ok) throw new Error("HTTP " + r.status + " fetching runtime");
+                        var buf = await r.arrayBuffer();
+                        if (typeof DecompressionStream !== "function") throw new Error("browser lacks DecompressionStream");
+                        var raw = await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+                        return WebAssembly.instantiate(raw, imports);
+                    })()
+                    .catch(function (e) {
+                        post({ type: "stderr", text: "wasm streaming compile failed, retrying as ArrayBuffer: " + e + "\n" });
+                        return fetch("runtime/daslang_static.wasm.gz")
+                            .then(function (r) {
+                                if (!r.ok) throw new Error("HTTP " + r.status + " fetching runtime");
+                                return r.arrayBuffer();
+                            })
+                            .then(function (buf) {
+                                return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+                            })
+                            .then(function (raw) { return WebAssembly.instantiate(raw, imports); });
+                    })
+                    .then(
+                        function (r) { done(r.instance, r.module); },
+                        function (e) { fail("wasm compile failed: " + e); }
+                    );
+            }, 2000);
+            return {};
+        },
+        preRun: [],
+        postRun: [],
+        print: function (text) {
+            if (arguments.length > 1) text = Array.prototype.slice.call(arguments).join(" ");
+            console.log("[das]", String(text));
+            post({ type: "stdout", text: String(text) });
+        },
+        printErr: function (text) {
+            if (arguments.length > 1) text = Array.prototype.slice.call(arguments).join(" ");
+            console.error("[das:err]", String(text));
+            post({ type: "stderr", text: String(text) });
+        },
+        onRuntimeInitialized: function () { post({ type: "ready" }); },
+        onAbort: function (err) { post({ type: "aborted", message: String(err) }); },
+    };
+
+    window.onerror = function (message) {
+        post({ type: "stderr", text: String(message) });
+    };
+
+    // --- the one program this frame will ever run ---------------------------
+
+    var didRun = false;
+
+    function writeFiles(files) {
+        var FS = window.Module.FS;
+        Object.keys(files || {}).forEach(function (name) {
+            try {
+                var dir = name.lastIndexOf("/") > 0 ? name.slice(0, name.lastIndexOf("/")) : "";
+                if (dir) { try { FS.mkdirTree("/" + dir); } catch (e) {} }
+                FS.writeFile(name, files[name]);
+            } catch (e) {
+                post({ type: "stderr", text: "FS error writing " + name + ": " + (e.message || e) });
+            }
+        });
+    }
+
+    // Assets a sample declares in its "<file>.das.assets.json" sidecar. Fetched
+    // here rather than in the parent because MEMFS lives in this frame; written at
+    // the exact cwd-relative path the program's fopen() expects.
+    async function preloadAssets(urls) {
+        if (!urls || !urls.length) return;
+        var FS = window.Module.FS;
+        for (const url of urls) {
+            try {
+                const resp = await fetch(url);
+                if (!resp.ok) throw new Error("HTTP " + resp.status);
+                const bytes = new Uint8Array(await resp.arrayBuffer());
+                const path = url.replace(/^\.?\//, "");
+                const dir = path.lastIndexOf("/") > 0 ? path.slice(0, path.lastIndexOf("/")) : "";
+                if (dir) {
+                    try { FS.mkdirTree("/" + dir); } catch (e) {}
+                }
+                FS.writeFile("/" + path, bytes);
+            } catch (e) {
+                post({ type: "stderr", text: "asset " + url + ": " + (e.message || e) });
+            }
+        }
+    }
+
+    // Emscripten's stdout/stderr TTYs line-buffer and flush only on '\n', so a
+    // final print() without a trailing newline leaves bytes pending and they
+    // never reach the panel. Synthesize a '\n' per stream that still holds
+    // bytes; the TTY flush hook turns it into a print with no spurious blank.
+    function flushStdio() {
+        var FS = window.Module.FS;
+        if (!FS || !FS.streams) return;
+        [1, 2].forEach(function (fd) {
+            var s = FS.streams[fd];
+            if (s && s.tty && s.tty.output && s.tty.output.length > 0 &&
+                s.tty.ops && typeof s.tty.ops.put_char === "function") {
+                s.tty.ops.put_char(s.tty, 10);
+            }
+        });
+    }
+
+    async function runProgram(msg) {
+        if (didRun) {
+            // A frame runs exactly one program. The parent is expected to build a
+            // new frame per run; refusing here keeps that contract honest rather
+            // than silently reintroducing the state leak this frame exists to stop.
+            post({ type: "stderr", text: "run-frame: refusing a second run in one frame" });
+            return;
+        }
+        didRun = true;
+        writeFiles(msg.files);
+        await preloadAssets(msg.assets);
+        var code = 0;
+        try {
+            window.Module.callMain(msg.args || ["main.das"]);
+            flushStdio();
+        } catch (e) {
+            flushStdio();
+            // Emscripten throws ExitStatus on a normal exit as well as on real errors.
+            if (e && typeof e.status === "number") {
+                code = e.status;
+            } else {
+                post({ type: "stderr", text: String((e && e.message) || e) });
+                code = -1;
+            }
+        }
+        post({ type: "exit", code: code });
+    }
+
+    window.addEventListener("message", function (ev) {
+        if (ev.origin !== window.location.origin) return;
+        var msg = ev.data;
+        if (!msg || typeof msg !== "object") return;
+        if (msg.type === "run") runProgram(msg);
+    });
+
+    // Load the runtime. `ready` fires from onRuntimeInitialized once wasm is live.
+    if (!window.dasWasmGate) {
+        post({ type: "aborted", message: "the browser gate (files/wasm-gate.js) did not load - the runtime does not start without it" });
+        return;
+    }
+    var reason = dasWasmGate.reason();
+    if (reason) {
+        var refusal = dasWasmGate.refusal(reason);
+        post({ type: "aborted", message: refusal.title + " " + refusal.text });
+        return;
+    }
+    var s = document.createElement("script");
+    s.src = "runtime/daslang_static.js";
+    s.async = true;
+    s.onerror = function () {
+        post({ type: "aborted", message: "daslang_static.js failed to load" });
+    };
+    document.head.appendChild(s);
+})();
+</script>

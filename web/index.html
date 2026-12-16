@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OneTri — the triangle game on daslang (web)</title>
+<!--
+  OneTri web shell (parent page).
+
+  One program per frame: the actual run happens inside run-frame.html (an
+  iframe, adapted from the daslang.io playground run frame, Apache-2.0).
+  This page owns the runtime module: it fetches runtime/daslang_static.wasm.gz
+  ONCE, decompresses it, compiles it once, and hands the compiled
+  WebAssembly.Module to the frame over postMessage (the same
+  "compile once, instantiate per frame" scheme the playground uses).
+  Sources and data files are fetched from this site and written into the
+  frame's MEMFS; the program itself is invoked as
+
+      engine/app.das -- -selftest        (self-test button)
+      engine/app.das                     (play: GL backend on the canvas)
+
+  The frame reports stdout/stderr/exit/fps back; the output pane shows them.
+
+  Serving: any static file server. Cross-origin isolation (required for
+  pthreads) is provided by coi-serviceworker.js, so plain hosting works;
+  file:// does not (fetch + service worker restrictions).
+-->
+<style>
+    html, body { margin: 0; padding: 0; background: #101014; color: #d8dce4;
+                 font: 14px/1.45 monospace; height: 100%; }
+    header { padding: 10px 14px; border-bottom: 1px solid #26262e; }
+    header h1 { font-size: 16px; margin: 0 0 2px 0; color: #f0c040; }
+    header p { margin: 0; color: #8a8f9a; font-size: 12px; }
+    #bar { padding: 8px 14px; display: flex; gap: 10px; align-items: center;
+           border-bottom: 1px solid #26262e; flex-wrap: wrap; }
+    button { background: #26262e; color: #d8dce4; border: 1px solid #3a3a46;
+             padding: 7px 16px; font: inherit; cursor: pointer; border-radius: 4px; }
+    button:hover { background: #33333e; }
+    button:disabled { opacity: 0.4; cursor: default; }
+    #fps { margin-left: auto; color: #6ec06e; }
+    #stage { display: flex; gap: 0; align-items: flex-start; }
+    #framebox { flex: 1 1 auto; min-width: 0; position: relative; background: #000;
+                border-right: 1px solid #26262e; min-height: 480px; }
+    #framebox iframe { display: block; width: 100%; height: 82vh; border: 0; background: #000; }
+    #console { flex: 0 0 420px; max-width: 44vw; padding: 8px 12px; overflow: auto;
+               height: 82vh; box-sizing: border-box; white-space: pre-wrap; }
+    #console .err { color: #ff7a7a; }
+    #console .ok  { color: #6ec06e; }
+    #console .dim { color: #6a7078; }
+</style>
+</head>
+<body>
+<header>
+    <h1>OneTri — one polygon, whole game</h1>
+    <p>daslang v0.6.5 compiled to WebAssembly · the same engine sources as the
+       desktop build · nothing here is JavaScript game code — JS is only the shell</p>
+</header>
+<div id="bar">
+    <button id="bTest" disabled>Run self-test</button>
+    <button id="bPlay" disabled>Play (click first — audio unlock)</button>
+    <button id="bStop" disabled>Stop</button>
+    <span id="status" class="dim"></span>
+    <span id="fps"></span>
+</div>
+<div id="stage">
+    <div id="framebox"></div>
+    <div id="console"></div>
+</div>
+<script src="wasm-gate.js"></script>
+<script src="coi-serviceworker.js"></script>
+<script>
+(function () {
+    "use strict";
+
+    var frame = null;          // iframe element
+    var ready = false;         // frame reported "ready" (wasm live)
+    var pendingFiles = null;   // run payload waiting for the frame
+    var bTest = document.getElementById("bTest");
+    var bPlay = document.getElementById("bPlay");
+    var bStop = document.getElementById("bStop");
+    var statusEl = document.getElementById("status");
+    var fpsEl = document.getElementById("fps");
+    var out = document.getElementById("console");
+
+    function line(text, cls) {
+        var d = document.createElement("div");
+        if (cls) d.className = cls;
+        d.textContent = text;
+        out.appendChild(d);
+        out.scrollTop = out.scrollHeight;
+    }
+    function status(t) { statusEl.textContent = t || ""; }
+
+    // ---- runtime module: fetch, gunzip, compile ONCE ---------------------
+    var modulePromise = null;
+    function getRuntimeModule() {
+        if (!modulePromise) {
+            modulePromise = fetch("runtime/daslang_static.wasm.gz")
+                .then(function (r) {
+                    if (!r.ok) throw new Error("HTTP " + r.status + " fetching the runtime");
+                    return r.arrayBuffer();
+                })
+                .then(function (buf) {
+                    if (typeof DecompressionStream === "function") {
+                        var ds = new DecompressionStream("gzip");
+                        return new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer();
+                    }
+                    throw new Error("this browser lacks DecompressionStream");
+                })
+                .then(function (raw) { return WebAssembly.compile(raw); });
+        }
+        return modulePromise;
+    }
+
+    // ---- file manifest: everything the program reads ---------------------
+    var TEXT_DIRS = ["engine", "game"];
+    var BIN_DIRS = ["models", "sounds"];
+    function listFiles() {
+        // The manifest is generated at build time (mkweb.py) into files.json.
+        return fetch("files.json").then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status + " fetching files.json");
+            return r.json();
+        });
+    }
+    function loadAll() {
+        var cache = null;
+        return function () {
+            if (cache) return Promise.resolve(cache);
+            return listFiles().then(function (names) {
+                var files = {};
+                return Promise.all(names.map(function (name) {
+                    return fetch(name).then(function (r) {
+                        if (!r.ok) throw new Error("HTTP " + r.status + " fetching " + name);
+                        return r.arrayBuffer();
+                    }).then(function (buf) {
+                        if (/\.(mp3|dascache)$/.test(name)) {
+                            files[name] = new Uint8Array(buf);
+                        } else {
+                            files[name] = new TextDecoder().decode(buf);
+                        }
+                    });
+                })).then(function () { cache = files; return files; });
+            });
+        };
+    }
+    var getFiles = loadAll();
+
+    // ---- frame lifecycle --------------------------------------------------
+    function spawnFrame() {
+        destroyFrame();
+        ready = false;
+        frame = document.createElement("iframe");
+        frame.src = "run-frame.html";
+        document.getElementById("framebox").appendChild(frame);
+        status("loading runtime…");
+    }
+    function destroyFrame() {
+        var box = document.getElementById("framebox");
+        while (box.firstChild) box.removeChild(box.firstChild);
+        frame = null;
+        fpsEl.textContent = "";
+    }
+
+    function runProgram(args) {
+        if (!frame) { spawnFrame(); }
+        getFiles().then(function (files) {
+            pendingFiles = { type: "run", files: files, args: args };
+            tryDeliver();
+            bStop.disabled = false;
+            bPlay.disabled = true;
+            bTest.disabled = true;
+        }).catch(function (e) {
+            line("file load failed: " + e.message, "err");
+            status("");
+        });
+    }
+    function tryDeliver() {
+        if (ready && pendingFiles && frame) {
+            frame.contentWindow.postMessage(pendingFiles, window.location.origin);
+            pendingFiles = null;
+            status("running…");
+        }
+    }
+
+    window.addEventListener("message", function (ev) {
+        if (ev.source !== (frame && frame.contentWindow)) return;
+        var m = ev.data;
+        if (!m || typeof m !== "object") return;
+        switch (m.type) {
+        case "need-wasm-module":
+            getRuntimeModule().then(function (mod) {
+                if (frame) frame.contentWindow.postMessage({ type: "wasm-module", module: mod },
+                                                           window.location.origin);
+            }).catch(function (e) {
+                line("runtime compile failed: " + e.message, "err");
+            });
+            break;
+        case "ready":
+            ready = true;
+            status("runtime ready");
+            tryDeliver();
+            break;
+        case "stdout": line(m.text); break;
+        case "stderr": line(m.text, "err"); break;
+        case "fps": fpsEl.textContent = m.value ? m.value.toFixed(0) + " fps" : ""; break;
+        case "exit":
+            line("[program exited with code " + m.code + "]",
+                 m.code === 0 ? "ok" : "err");
+            bStop.disabled = true;
+            bTest.disabled = false;
+            bPlay.disabled = false;
+            status("");
+            break;
+        case "aborted":
+            line("[aborted] " + m.message, "err");
+            bStop.disabled = true;
+            bTest.disabled = false;
+            bPlay.disabled = false;
+            status("");
+            break;
+        }
+    });
+
+    bTest.addEventListener("click", function () {
+        out.textContent = "";
+        line("[self-test: engine/app.das -- -selftest]", "dim");
+        runProgram(["engine/app.das", "--", "-selftest"]);
+    });
+    bPlay.addEventListener("click", function () {
+        out.textContent = "";
+        line("[play: engine/app.das — GL backend on the canvas]", "dim");
+        runProgram(["engine/app.das"]);
+    });
+    bStop.addEventListener("click", function () {
+        // the frame is thrown away whole - the playground's kill switch
+        bStop.disabled = true;
+        bTest.disabled = false;
+        bPlay.disabled = false;
+        status("");
+        line("[stopped]", "dim");
+        spawnFrame();   // fresh frame, ready for the next run
+    });
+
+    // The wasm gate reports browser capability (exnref + SIMD). Refusal
+    // messages land in the console; nothing else runs without them.
+    if (window.dasWasmGate) {
+        var reason = window.dasWasmGate.engineReason
+            ? window.dasWasmGate.engineReason() : "";
+        if (reason) {
+            line("this browser cannot run the runtime: " + reason +
+                 " (need Safari 18.4+, Firefox 131+ or Chrome 137+)", "err");
+        }
+    }
+    spawnFrame();
+
+    // ?auto=selftest|smoke|play - run without a click (headless verification)
+    var auto = new URLSearchParams(location.search).get("auto");
+    if (auto) {
+        var watch = setInterval(function () {
+            if (!ready) return;
+            clearInterval(watch);
+            if (auto === "selftest") {
+                runProgram(["engine/app.das", "--", "-selftest"]);
+            } else if (auto === "smoke") {
+                runProgram(["engine/app.das", "--", "-backend", "null",
+                            "-max-frames", "60", "-click-frame", "20",
+                            "-mouse-x", "300", "-mouse-y", "400"]);
+            } else if (auto === "play") {
+                // bounded run: 10 seconds, then POLYCHECK - the headless
+                // E2E asserts on it; the Play button itself runs unbounded
+                runProgram(["engine/app.das", "--", "-max-frames", "600"]);
+            }
+        }, 200);
+    }
+})();
+</script>
+</body>
+</html>

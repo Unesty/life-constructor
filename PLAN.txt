@@ -1,0 +1,1744 @@
+========================================================================
+  ONETRI - GAME ENGINE IN DASLANG
+  Plan for re-creating the 2022 dasbox triangle game on modern daslang
+  Plan written: 2026-09-12; terminology revised: 2026-11-09
+  Reference pack (frozen, do not modify): /home/user/triangle-game/
+      tri_continued.das (1343 lines) + models/ + sounds/ + run.bat
+      + dasbox.exe
+  Verified reference screenshots: /home/user/shots/ (7 lossless WebP)
+========================================================================
+
+0. PURPOSE
+------------------------------------------------------------------------
+The current game runs on dasbox, which embeds a 2022 build of daScript.
+That runtime is no longer maintained. daScript was renamed to daslang
+and is under active development (GaijinEntertainment/daScript; "options
+gen2" syntax; standalone daslang binary; native modules; package
+manager; AOT/JIT; Emscripten WebAssembly build workflow).
+
+Goal: a new engine, written purely in daslang, that runs the same game
+(desktop first), with a later thin JavaScript/WebAssembly layer for the
+web. The dasbox pack remains untouched as the behavioral reference.
+
+"Purely in daslang" means: all engine code and all game code are .das
+sources. C++ appears only inside the daslang SDK itself and, at worst,
+as a small boot host if the standalone binary cannot open a window by
+itself. Status: resolved - zero custom C++ (see Addendum A).
+
+1. SCOPE
+------------------------------------------------------------------------
+IN  (desktop phase, current):
+  - engine core: window, input, frame loop, renderer, audio, font
+  - game: title / catch / theater / shmup / gameover / win, voice stack
+  - verification harness: SELFTEST assertions + polygon counter check +
+    scripted input driver + screenshots (same method that validated the
+    dasbox build)
+  - desktop package: run.bat + engine/game sources + models/ + sounds/
+OUT (deferred by user decision):
+  - WebAssembly/JavaScript web build (Phase WEB, M7)
+  - any HTML implementation (rejected by user; not to be created)
+  - editor, general-purpose engine features, anything the game and the
+    verification harness do not require
+
+2. CORE REQUIREMENTS (carried over 1:1 from the verified build)
+------------------------------------------------------------------------
+R1. Exactly ONE polygon per frame. The game renders through exactly one
+    filled-triangle call per frame; a debugger must show 1 polygon in
+    total. Same method as the previous implementation:
+      - catch/theater/shmup: time-multiplexed cycling (drawn slot =
+        frame index modulo object count); the simulation updates all
+        objects logically every frame
+      - text: one triangle TRACES the text over time (scan); while
+        tracing, its vertices coincide exactly with one triangle of
+        one pixel quad of the pixel font - never an unrelated
+        spinning triangle
+R2. Vertex colors only. No textures, no image objects, no texture
+    coordinates anywhere (requirement; no exceptions).
+R3. Desktop GL strict form: per frame = clear (scanout) + exactly one
+    glDrawArrays(GL_TRIANGLES, 0, 3) of 3 vertices updated in a CPU
+    array. SwapBuffers is presentation, not game geometry. The
+    verification counts game-submitted polygons: triangles == frames
+    must hold at exit.
+R4. Catch rules unchanged: the triangle slides along an invisible ring
+    from one screen corner to the opposite; the ring is a circle whose
+    center lies far outside the screen; the player clicks the triangle
+    mid-flight; corner and combo scoring unchanged; 5 lives (the
+    triangle color encodes the remaining lives); win at 15 catches.
+    Correction 2026-11-10: the 2022 build uses 5 lives in catch mode,
+    not 3.
+R5. Theater rules unchanged: click cycles models; one polygon per
+    frame, cycling through the model's triangles.
+R6. Shmup rules unchanged (endless survival): the triangle ship follows
+    the mouse and fires continuously; triangle enemies dive with a
+    sinusoidal sway; 3 lives; a collision costs one life and grants
+    1.5 seconds of blinking invulnerability; each kill is worth 100
+    points; death leads to the game-over screen with the kill-based
+    score. Mouse is the only input.
+R7. Title screen: click left half starts catch, right half starts
+    shmup; the title scan displays "LEFT CATCH RIGHT SHOOT".
+R8. Voice lines never overlap: one voice channel; a new request stops
+    the current line (playback position is stored) and starts the new
+    line; when the new line ends, the suspended line resumes from the
+    stored position. Suspensions are resolved last-in-first-out,
+    exactly as in the verified build.
+R9. Male TTS: the existing 7 clips (sounds/*.mp3) are reused unmodified.
+R10. Mouse only for gameplay; ESC quits.
+
+3. TARGETS AND DELIVERABLES
+------------------------------------------------------------------------
+D1 (desktop, current phase)
+    /home/user/tri_engine/
+      run.bat                 - Windows launcher (daslang.exe main.das)
+      bin/                    - daslang runtime binary
+      engine/*.das            - engine core (see Architecture)
+      game/*.das              - game port (see Architecture)
+      models/  sounds/        - copied from the old pack unmodified
+      tools/                  - SDK restore script, screenshot converter
+      verify/                 - generated checks + screenshots (WebP)
+      PLAN.txt  NOTES.txt     - this plan; environment/API findings
+    Primary platform: Windows (the user's machine, as with dasbox.exe).
+    Validation platform: Linux sandbox (native build, Xvfb + Mesa).
+    Simplification relative to the dasbox era: no Wine - the runtime is
+    built/installed natively on Linux for verification.
+D2 (web, deferred - Phase WEB / M7; starts only on user instruction)
+    the same game/ + engine/ logic compiled to WebAssembly through the
+    SDK's Emscripten workflow + one small JavaScript glue file (canvas
+    WebGL1 backend implementing the same raster interface, WebAudio
+    voice stack, input forwarding). Current decisions must not block it
+    (see Architecture, platform split).
+
+4. TECHNOLOGY
+------------------------------------------------------------------------
+T1. Language: daslang, release v0.6.5 of GaijinEntertainment/daScript,
+    used as the official prebuilt standalone bundle (see T2). All new
+    code in gen2 syntax ("options gen2"). The 2022 sources use the old
+    syntax and are PORTED by hand with compiler feedback, not copied.
+T2. SDK distribution: official release bundles instead of a source
+    build. The sandbox has 1.9 GB RAM and 2 cores; a source build of
+    the runtime was attempted and abandoned as infeasible (compiler
+    out-of-memory). The Linux bundle is downloaded by
+    tools/mksdk.sh; the Windows bundle (504 MB) is the base for the
+    M6 desktop package. The runtime .so files are excluded from the
+    workspace snapshot (size budget) and restored per session.
+T3. Modules (all shipped in the SDK):
+      dasGlfw    - window, GL context, mouse/keyboard input
+      dasOpenGL  - GL bindings for the single-triangle renderer
+      dasAudio   - miniaudio-based sound module; mp3 decode included
+      dasStbImage- available if needed; screenshots use the in-engine
+                   QOI encoder instead (stb has no webp encoder)
+    No custom C++ host is required: the standalone binary loads the
+    modules. Decision closed by M0.
+T4. Execution tier: interpreter for development and verification; AOT
+    optional later for a single-file Windows executable. Never required
+    for correctness; verification always runs the same sources.
+T5. Determinism for tests: frozen logical time, suppressed timers,
+    frame-indexed scripted inputs - same as the dasbox verification.
+
+5. ARCHITECTURE
+------------------------------------------------------------------------
+Layer split (the web-compatible decision): the simulation never calls
+platform APIs; only the shell does. The web build later replaces the
+shell and the raster backend; nothing else changes.
+
+  engine/app.das      shell: CLI parsing; window 1280x800; event pump;
+                      frame loop; dt clamp (50 ms, as the old build);
+                      input collection (cursor position, clicks, ESC);
+                      quit handling; -selftest dispatch
+  engine/render.das   platform-neutral raster interface:
+                      r_frame_begin(), r_tri(v0,v1,v2,color),
+                      r_frame_end(); polygon counters poly_tris /
+                      poly_frames; two backends:
+                        gl   - dasOpenGL: orthographic 2D, 1 vertex
+                               buffer of 3 vertices, one glDrawArrays
+                               call per frame (R3)
+                        null - software rasterizer, 1280x800 RGB,
+                               barycentric fill; headless tests and
+                               screenshots without X or a window
+                      backend selected at startup; game code is
+                      backend-independent. Screenshots: in-engine QOI
+                      encoder (lossless); tools/qoi2webp.py converts
+                      to lossless WebP and deletes the QOI. PNG is
+                      never produced (user directive).
+  engine/audio_out.das device glue: loads the 7 clips once
+                      (decode_audio = miniaudio, mp3 included), then
+                      mirrors the voice state per frame: play the
+                      remaining tail from the tracked position, stop
+                      on interrupt. Desktop-gl only; --null-audio
+                      supported by the module.
+  engine/pixfont.das  pixel font data (3x5 glyphs, digit packing
+                      identical to the old build) + build_scan /
+                      trace_tick / trace_stamp (the text IS the moving
+                      triangle); regression anchor: tracepts("TRIANGLE")
+                      equals 72, as in the old build.
+  engine/selftest.das assertion helpers, "SELFTEST ..." protocol
+                      lines, polygon counter assertion
+  engine/sound.das    voice state machine (R8): pure logic, no device;
+                      frame-ticked positions; LIFO suspension stack
+
+  game/main.das       boot: state machine, 6 states:
+                      title / catch / theater / shmup / gameover / win
+  game/title.das      title scan + split-screen click routing (R7)
+  game/catch_sim.das  ring math, corner runs, catch/combo scoring,
+                      lives, escapes (R4) - pure logic
+  game/catch_view.das draw slot for catch + scan texts
+  game/theater.das    model loader (obj text parser: cube 12, pyramid
+                      6, crystal 8, starship 20 triangles; embedded
+                      slash 5; embedded model 6) + cycling view (R5);
+                      parser is pure logic
+  game/shmup_sim.das  ship/bullets/enemies/collisions/spawning (R6) -
+                      pure logic
+  game/shmup_view.das slot cycling ship -> enemies -> bullets
+  game/tts.das        voice queue -> engine/sound.das (R8, R9)
+  game/shared.das     constants, colors, helpers
+
+  Per-frame dataflow:  app pump -> simulation(dt, input) -> view ->
+  exactly one r_tri(...) -> raster backend.
+
+6. CONTENT PORT MAP (old tri_continued.das -> new location)
+------------------------------------------------------------------------
+  GameState enum (6 values incl shmup)      -> game/main.das
+  build_title_scan / scan text lines        -> game/title.das
+     line 3 text fixed: "LEFT CATCH RIGHT SHOOT"
+  ring runs (corner<->corner, 3.4 s,        -> game/catch_sim.das
+     R 1818.825 / 2657.490, center far
+     off-screen, invisible)
+  mid-flight click catch + combo score      -> game/catch_sim.das
+  15 catches -> win; escapes cost lives     -> game/catch_sim.das
+  pixel font + tracepts (72 for TRIANGLE)   -> engine/pixfont.das
+  theater models + 1-polygon cycling        -> game/theater.das
+  shmup: fire period 0.22 s; bullet speed   -> game/shmup_sim.das
+     560 px/s cap 8 (oldest dropped);
+     enemy cap 4; enemy speed 130 + 1.5*t
+     capped 320; spawn gap 1.3 - 0.012*t
+     minimum 0.45; sway sin(time*3+ph)*40*dt;
+     collision radii squared 400
+     (bullet-enemy) / 784 (enemy-ship);
+     invulnerability 1.5 s; score += 100;
+     lives<=0 -> gameover (score = kills*100)
+  ship green up r15 / enemy red down r14 /  -> game/shmup_view.das
+     bullet yellow up r6; slot 0 ship,
+     1..ne enemies, remainder bullets
+  voice stack (stop + LIFO resume)          -> engine/sound.das
+  7 TTS clips (mp3)                         -> sounds/ (copied as-is)
+  SELFTEST suite (ring runs table, midarc,  -> engine/selftest.das
+     endgame 15, escapes, voice stack,
+     shmup x5, tracepts 72, polycheck)
+  scripted driver (click replay, shmup      -> tools/mkverify.py (to write)
+     injection, screenshots)
+  polycheck (69 tris / 70 frames style)     -> engine/selftest.das
+Port discipline: constants are carried over, not redesigned; where this
+plan states a number it must match; anything not listed is read from
+the old source during the port.
+
+7. MILESTONES
+------------------------------------------------------------------------
+M0  ENVIRONMENT (decision point) ... DONE 2026-09-12: official v0.6.5
+    bundles verified by execution (hello world; all four module
+    requires; the full SDK triangle example in a window under Xvfb;
+    runtime closure installed into tri_engine/sdk; zero custom C++).
+    Details: Addendum A and NOTES.txt.
+M1  WINDOW + ONE TRIANGLE ........... DONE 2026-09-12: render.das
+    (gl + null backends, counters, QOI screenshots), app.das shell
+    (CLI, loop, input), game.das stub; POLYCHECK 30/30 on both
+    backends; screenshots in verify/.
+M2  ENGINE SERVICES ................. DONE 2026-09-12: pixfont (72
+    anchor reproduced), sound.das voice state machine (interrupt +
+    LIFO resume verified), audio_out glue (mp3 load), selftest
+    harness; 12/12 SELFTEST cases pass headless.
+M3  CATCH + SHELL + TTS (first fully playable) . DONE 2026-11-10:
+    main.das state machine, game_shared (enum/PRNG/geometry/scans),
+    catch_sim (exact 2022 formulas), tts.das; 31/31 SELFTEST pass
+    incl. pinned ring radii 1818.83/2657.49; 4 driver screenshots
+    (title/catch/win/gameover) via tools/mkverify.py; theater+shmup
+    are marked scaffolds until M4/M5
+    state machine + title scan (split click) + catch (sim+view) +
+    gameover + win + tts hooks; port the old source to gen2 section by
+    section with compiler feedback.
+    DONE WHEN: regenerated verification passes the old assertions:
+    ring run table (R 1818.8254 / 2657.4902, duration 3.4 s), mid-arc
+    catch caught=1 score>100, endgame caught=15, escape lives 1 then
+    0, voice stack, tracepts 72, polycheck; screenshots: title, catch,
+    gameover, win match the old ones.
+M4  THEATER ...................... DONE 2026-11-10: theater.das (obj
+    state-machine parser, embedded fallbacks, projection + cycling
+    view, one-shot 4 s label trace); main.das full per-state dispatch
+    incl. idle triangles; models/ shipped; 45/45 SELFTEST pass
+    (counts 12/6/8/20, n-gon fixture 5, missing-file fallback 0,
+    embedded 6, cycle index, label trace end); screenshots
+    theater/theater2 match the 2022 behavior.
+M5  SHMUP ....................... DONE 2026-11-10: shmup_sim.das (exact
+    constant table: fire 0.22 s, bullets 560 px/s cap 8 drop-oldest,
+    enemies cap 4, speed 130+1.5*t cap 320, spawn gap 1.3-0.012*t min
+    0.45, sway sin(t*3+ph)*40*dt, radii^2 400/784, invuln 1.5 s blink,
+    kill 100, 3 lives, gameover score = kills*100); slot round-robin
+    ship->enemies->bullets; 51/51 SELFTEST pass (reset 3/0/0, hit,
+    ram+invuln, death->gameover, cycle sum 6); 3 driver screenshots
+    (ship/enemy/bullet slots) match the 2022 rendering.
+M6  DESKTOP PACKAGE + DOCUMENTATION ... DONE 2026-11-10 (sandbox side):
+    run.bat + README.md written; package layout mirrors the dasbox
+    pack (bin + engine + game + models + sounds); full verification
+    from the final sources: SELFTEST RESULT OK (51 cases) + 9/9
+    driver runs with equal polygon counts + GL full-game smoke under
+    Xvfb (window, mode switch, POLYCHECK 60/60). REMAINING (needs the
+    user's machine): copy bin\daslang.exe from the official Windows
+    bundle (504 MB) into the package and confirm run.bat on Windows;
+    optional single-exe via `daslang -exe`.
+M6.5 VERIFICATION HARDENING ....... DONE 2026-11-11: critical audio
+    fix (mp3 streaming decode + move-order bug that registered 0-frame
+    clips - desktop voice was silent), tools/trail.py multi-frame
+    composites (text/arc/wireframe/trajectories verified in full).
+M6.6 REGRESSION TOOLING ........... DONE 2026-09-12:
+    tools/verify_all.sh runs the whole regression in one command:
+    mksdk restore -> selftest (51 assertion lines pinned) -> 9
+    screenshot drivers + QOI->WebP conversion -> 4 trail composites ->
+    full game on the GL backend under Xvfb (pins "POLYCHECK tris 60
+    frames 60") -> verify/ folder audit (WebP only, no leftovers).
+    run.bat preflight: prints the exact fix when bin\daslang.exe or
+    engine\app.das is missing. tools/manifest.py writes MANIFEST.txt:
+    SHA-256 of all shipped files (sdk/ and verify/ excluded) so an
+    installed copy can be checked file by file.
+M6.7 RELEASE PACKAGING ............ DONE 2026-09-12:
+    tools/mkrelease.py regenerates MANIFEST.txt, packs the release
+    zip (release/onetri-desktop.zip, top-level folder "onetri/",
+    runtime and generated screenshots excluded), then unpacks it and
+    hash-checks every file (39 entries including MANIFEST.txt) - stage 7 of
+    tools/verify_all.sh. New check.bat runs the engine self-test on
+    the installed Windows package and reports OK/FAILED; the log is
+    searched for the RESULT line because daslang exits 0 even on
+    failures.
+M7  PHASE WEB (WASM) .............. DONE 2026-11-11 (user instruction
+    "add web support"):
+    Approach: reuse the daslang.io playground runtime (daslang v0.6.5
+    compiled to wasm - the SAME version as the desktop SDK) instead of
+    building from source. tools/mkweb.py assembles web/ (sources + data
+    + runtime + shell); index.html/run-frame.html (playground frame,
+    Apache-2.0) compile the wasm module once, write sources and the
+    desktop build's compiled-module cache into the frame's MEMFS and
+    invoke engine/app.das there - JS is only the shell, the game is
+    still the same .das sources. The 2 GB wasm heap cannot hold the
+    macro-expansion compile and the run at once, hence the cache (see
+    NOTES, WEB FACTS). Verified:
+    - node (tools/webverify.js): selftest 51/51 + RESULT OK, POLYCHECK
+      tris 60 frames 60, title QOI out of MEMFS -> lossless WebP that
+      is PIXEL-IDENTICAL to the desktop shot (asserted in verify_all).
+    - headless chromium (tools/webrun_chrome.py): selftest 51/51 in the
+      DOM, 600-frame play with POLYCHECK tris 600 frames 600, all 7
+      voice clips decoded, framebuffer screenshot (draw-hook, frame
+      480) = the single white triangle mid-scan on 1280x800.
+    Phase WEB is part of tools/verify_all.sh stage 8 (+ browser E2E
+    when chromium is installed).
+
+8. VERIFICATION (unchanged principles)
+------------------------------------------------------------------------
+V1  Never hand-edit game code for tests. A generator (tools/) applies
+    assertion-anchored replacements to the real sources and emits the
+    verification script (method of mkring_verify.py).
+V2  Deterministic: frozen time, fire/spawn timers suppressed,
+    frame-indexed scripted inputs, fixed screenshot list.
+V3  Every milestone ends with: full SELFTEST output + polycheck
+    triangles == frames + screenshots compared against
+    /home/user/shots/ (old) side by side.
+V4  Headless first: the null raster backend runs the whole suite
+    without a window; the GL path gets a runtime test under Xvfb+Mesa.
+V5  Native Linux validation (no Wine). Windows is exercised by the
+    user via run.bat at M6.
+V6  SCREENSHOTS ARE LOSSLESS WEBP (.webp), NEVER PNG (user directive
+    2026-09-12; applies to every screenshot). Intermediate format is
+    QOI (lossless, compact), converted by tools/qoi2webp.py with a
+    pixel-exact round-trip assertion; the QOI is deleted after
+    conversion. Reference shots already converted: /home/user/shots/.
+
+9. RISKS AND MITIGATIONS
+------------------------------------------------------------------------
+K1  Standalone binary + native modules: resolved in M0 (official
+    bundle loads all required modules; no custom host).
+K2  gen2 syntax differences from 2022 daScript (1300+ lines to port) ->
+    compiler-driven port, section by section, SELFTEST after each
+    section; the SDK ships a verified language reference
+    (sdk/skills/daslang) and tutorials; no automated syntax
+    conversion.
+K3  dasAudio resume-at-offset: positions are tracked in the pure voice
+    state machine; the device glue plays the remaining tail from the
+    tracked position. Exact and testable headless.
+K4  No WebP encoder in stb -> in-engine QOI encoder + python converter
+    (verification path only; never in game code).
+K5  Workspace snapshot budget (~128 MB) -> SDK runtime libraries stay
+    out of the snapshot; tools/mksdk.sh restores them per session.
+K6  GL under Xvfb (Mesa llvmpipe) differences -> the null backend
+    covers the whole suite; the GL path is exercised by a runtime test.
+K7  Variable dt vs old dasbox timing -> identical 50 ms clamp; the
+    verification freezes time; no fixed-step redesign.
+K8  Engine scope growth -> build only what R1-R10 and V1-V6 require;
+    every engine feature must be exercised by the game or the verify.
+
+10. DECISIONS (defaults; user may revise; not blocking)
+------------------------------------------------------------------------
+Q1  Engine name "OneTri"; project directory /home/user/tri_engine/.
+Q2  Multi-file layout (engine/ + game/); the old build was one 1343-line
+    file; module boundaries let the web phase replace only the shell.
+Q3  Resolution 1280x800, black background - same as the old build.
+Q4  M6 Windows package ships the interpreter + sources (not an AOT
+    executable); a single-file AOT executable is an optional later
+    improvement.
+Q5  The old dasbox pack stays byte-identical as reference.
+
+M7.2  NO-SHAREDARRAYBUFFER INTERACTIVE WEB ..... DONE 2026-11-11
+------------------------------------------------------------------------
+Requirement (user): "do not use shared array buffer" - the game must
+work by simply opening onetri.html as a file, with no flags, headers
+or servers.
+
+Why threads are unusable: the wasm runtime has no asyncify and no
+main loop; a plain run blocks the tab. The audio worklet needs the
+shared WebAssembly.Memory cloned into the worklet, which browsers
+forbid without cross-origin isolation regardless of the SAB global.
+
+Solution (all JS/engine level, no runtime rebuild):
+  - JSPI: the entry runs under WebAssembly.promising; the
+    glfwSwapBuffers import (one call per frame, frame end, void) is a
+    WebAssembly.Suspending import that resolves on the next animation
+    frame - the wasm stack parks at the end of each frame, the event
+    loop pumps between frames (compositing, input). Symbols are
+    derived from the glue at build time (main export "sh", import
+    "nh" in the pinned runtime).
+  - audio bridge (--web-audio): clips decoded in wasm, 16-bit mono
+    base64 chunks over the print channel (AO|BUF/BUFEND), playback by
+    one-line commands (AO|PLAY/STOP) on a plain main-thread
+    AudioContext; the voice stack is unchanged.
+  - the pthread worker pool stays disabled (pool 0, pthread_create
+    returns 6, jobque inline).
+
+Verification: plain file:// (chromium, no flags): 600 frames at
+60 fps (about 10 s), POLYCHECK 600/600, all 7 clips loaded and sent
+over the bridge, framebuffer shot valid; isolated origin: same, with
+the server log showing exactly one request; verify_all stage 9 covers
+the static structure and all three browser legs.
+
+M7.1  SINGLE-FILE DOCUMENT (onetri.html) ....... DONE 2026-11-11
+------------------------------------------------------------------------
+Requirement (user): one release/onetri.html that performs zero network
+requests ("without fetches") and works from file:// and from hosts
+without COOP/COEP headers ("without cors"). The coi-serviceworker
+companion is therefore not used.
+
+Layout (built by tools/mksingle.py, ~17.9 MB):
+  - the wasm runtime, gzip-compressed, base64-embedded, decoded in the
+    page with DecompressionStream (no fetch);
+  - the full JS glue, inlined; the browser capability gate, inlined;
+  - engine/game sources, models, the eight voice clips and the
+    compiled-module cache, embedded as base64 in a files map;
+  - a data-URI favicon (an empty data URI still triggers a favicon
+    request, so the icon is a real embedded SVG).
+
+Two run modes chosen by crossOriginIsolated && isSecureContext:
+  - isolated origin: the glue runs as-is; pthread workers get the glue
+    as a blob URL; the audio worklet module is also served from the
+    blob (its locateFile asks for "daslang_static.js" - on a plain
+    host that path 404s); full game;
+  - the full game needs SharedArrayBuffer, not cross-origin isolation:
+    chromium exposes SAB from file:// under
+    --enable-features=SharedArrayBuffer, so the same document runs the
+    full game from a plain file (verified: 600 frames, 8 voice clips,
+    framebuffer shot). Without SAB the glue text is patched in memory
+    (worker pool 0, threading support false) and everything runs on
+    one thread: self-test, logic simulations and a rendered title;
+    the yellow banner explains it and prints the unlock one-liners
+    (a static server with the isolation headers, or the chromium
+    flag).
+
+Verification (measured):
+  - isolated (webrun_chrome harness, requests logged): selftest 51/51,
+    play 600 frames POLYCHECK 600/600, framebuffer shot valid, server
+    log shows exactly one request (the document);
+  - the banner one-liner server: crossOriginIsolated true, selftest
+    51/51;
+  - file:// (chromium --allow-file-access-from-files): banner shown,
+    selftest 51/51 in about 6 s (the single-thread compile needs no
+    cache);
+  - verify_all.sh stage 9: rebuild + 12 static assertions + every
+    inline <script> block node --checked + file:// selftest.
+
+APPENDIX A - M0 RESOLUTION (2026-09-12)
+------------------------------------------------------------------------
+The M0 decision point resolved without building from source: the
+official daslang v0.6.5 release ships prebuilt bundles for Linux and
+Windows. Steps executed:
+  1. downloaded daslang-bundle-linux-x86_64.zip (178 MB) to /var/tmp
+     (not /tmp - /tmp is a RAM-backed filesystem here and caused
+     out-of-memory conditions),
+  2. installed the runtime closure into tri_engine/sdk (stub binary,
+     4 runtime libraries, 7 module directories with prebuilt
+     .shared_module files, daslib, skills). Runtime .so files (~50 MB)
+     are intentionally excluded from the workspace snapshot;
+     tools/mksdk.sh restores them at session start (~12 s) and
+     installs the required apt packages,
+  3. verified by execution: gen2 hello; requires glfw/glfw_boost +
+     opengl/opengl_boost + audio/audio_boost + audio/audio_wav; the
+     full 01_hello_triangle example under Xvfb (real window, GL 3.3,
+     one glDrawArrays per frame, --max-frames headless) - all exit 0,
+  4. decisions: prebuilt stub + shared runtime, zero custom C++ (T3);
+     official bundle instead of source clone (T2); the runtime's
+     headless support and the wasm host driving init/update/shutdown
+     confirm the M7 approach (T5 note).
+Consequences:
+  - M1 starts directly from references/01_hello_triangle.das.
+  - dasAudio exposes audio decode (mp3) - M2 audio_out uses it.
+  - Windows package (M6) starts from daslang-bundle-windows-x86_64.zip
+    (504 MB, downloaded at M6) - same layout, bin/daslang.exe.
+
+APPENDIX B - ENVIRONMENT FACTS (verified 2026-09-12)
+------------------------------------------------------------------------
+  repository: https://github.com/GaijinEntertainment/daScript (= daslang)
+  docs:       https://daslang.io/doc/      site: https://daslang.io/
+  build (if ever needed):
+           cmake -B<dir> -DCMAKE_BUILD_TYPE=Release
+           cmake --build <dir> --target daslang
+           (Linux: bin/daslang; Windows MSVC: bin/Release/daslang.exe)
+  hello:   options gen2
+           [export]
+           def main() { print("hello, world\n") }
+           run: daslang hello.das
+  modules in SDK: dasGlfw, dasOpenGL, dasAudio, dasStbImage, dasImgui,
+           dasVulkan, dasMetal, dasGlsl, dasSpirv, ...
+  web:     SDK wasm_build workflow (Emscripten); the online playground
+           already runs daslang in the browser.
+  package manager: utils/daspkg (installs/builds native modules).
+  SDK agent tooling: utils/mcp (29 compiler-backed tools), utils/lsp,
+           skills/daslang (verified language reference).
+  sandbox: Debian 13; sudo available; 1.9 GB RAM, 2 cores; /tmp is
+           RAM-backed; installed apt packages do not survive session
+           resets (tools/mksdk.sh reinstalls what is needed).
+========================================================================
+END OF PLAN
+========================================================================
+
+========================================================================
+ADDENDUM 2026-09-12 (user directives, verbatim intent)
+========================================================================
+- R1 IS ABSOLUTE (engine-wide, beyond games): do not ASK about, do not
+  MENTION, do not START NEGOTIATIONS about adding more than one
+  triangle per frame. Drawing more than the one triangle = CHEATING
+  ("читерство" - a rule violation to reach a goal), forbidden by
+  definition. The question itself is out of scope forever; the public
+  API (engine/api.das) makes it impossible by construction, the e2e
+  API-WALL check fails any attempt to reach the private renderer, and
+  the runtime debugger test (engine/debug_polytest.das) counts every
+  triangle by an independent observer.
+- TTS ROADMAP (IMPLEMENTED 2026-09-12, see ADDENDUM #5 below): today all
+  voice lines are pre-recorded clips (piper-synthesized male narrator,
+  shipped as sounds/*.mp3|wav). Plan: a REAL runtime TTS - piper if fast
+  enough, or a faster neural TTS - generating lines on the fly instead
+  of the fixed clips. Requirements: offline, low latency (<150 ms to
+  first audio), the same single male narrator voice, no new engine draw
+  passes (audio path only). Until then: say("name") -> vs_request ->
+  ao_play of the recorded clip.
+
+========================================================================
+ADDENDUM 2026-09-12 #2 - SHMUP V3 ("сделай shmup интереснее")
+========================================================================
+The shooter grows, the discipline does not: STILL one polygon per
+frame, the round-robin draw slot just carries more actors.
+- New enemies (ShEnemyType enum): splitter (teal, 2 hp, 300 pts) dies
+  into two fast opposite-drifting splinters (pink, 9 px, 50 pts, never
+  drop, never fire); all types may carry horizontal drift.
+- New wave kind: pincer (wave 6, 11, ... - kind cycles 5 over non-boss
+  waves): two columns converge from the top corners (+/-105 px/s drift).
+- Power-up drops (ShPower enum; splinters never drop, tank/splitter 34%,
+  others 22%; then 35% spread / 45% shield / 20% life): shield absorbs
+  ONE hit of any kind (a second shield while shielded = +150), spread =
+  8 s of three-way fire (the 2022 core gun untouched; array guard keeps
+  the cap 8/20), life = +1 (cap 5, over-cap converts to +500).
+- Graze chain: a graze within 1.5 s of the previous one raises the
+  chain (cap 8); a graze scores 25 * chain (the 2022 base graze kept).
+- PULSE (panic button, SPACE): 1 charge on entry, +1 per boss kill,
+  cap 3, 0.55 s ring of 320 px around the ship. Converts enemy bullets
+  into score sparks (+10 each), deals 1 damage to enemies, 2 to the
+  boss. Fires only in live play; a press during a scan freeze is
+  BUFFERED and fires the moment the scan ends.
+- Boss kill now also grants +1 pulse charge (cap 3).
+- Input plumbing: gm_frame(dt, mx, my, clicked, pulse) - the desktop
+  shell edge-detects SPACE; -keys SPACE=FROM-TO holds it over frame
+  ranges (null AND gl loops; same convention as maze/app.das). Explicit
+  -mouse-x/-mouse-y now force the real cursor in the GL loop too
+  (deterministic GL drives). -shot-dir DIR FROM-TO added to the engine
+  shell (parity with maze).
+- BUG AUDIT fixes shipped with v3 (the standing "find more like this"):
+  1) the bullet loop ran the boss overlap check on a bullet that had
+     just been removed by an enemy hit - with the LAST bullet in flight
+     it indexed the emptied sh_bx array (runtime abort while the boss
+     lives); fixed with the bullet_gone flag (st_shmup_more #11).
+  2) the boss aimed fan computed its aim from the BODY CENTER while
+     bullets spawn at the MUZZLE (y+30) - every fan passed ~30 px
+     below anything not directly under the boss (grazes forever, hits
+     never); fixed to aim from the muzzle (st_shmup_more #12).
+  3) the shielded-ram path swapped out the enemy without decrementing
+     the reverse-scan index (read past index 0 after a swap-remove,
+     the same crash class the 2026-09-12 audit caught in the catch
+     combo); fixed (st_shmup_more #6).
+Verification: st_shmup_more (12 groups), golden STATE unchanged,
+POLYCHECK/POLYDBG 600/600, SHMUP_E2E PASS, MAZE_E2E PASS, GL frames
+under Xvfb show the ring/expansion at the exact pulse color.
+========================================================================
+
+========================================================================
+ADDENDUM 2026-09-12 #3 - BOSS REBALANCE + PASSABILITY PROOF
+========================================================================
+User: "босс слишком сложный, сделай проще, проходи чтоб проверять
+проходимость". Rebalance (was -> now):
+- hp: 14+3/tier -> 12+3/tier
+- aimed fan: every 1.15/0.95/0.8 s -> 1.4/1.15/1.0 s; 3/3/5 bullets ->
+  3/3/4; 200/230/260 px/s -> 180/205/230
+- radial ring (phase 2+): every 3.2/2.2 s -> 3.6/2.8; 10/14 bullets ->
+  8/10; 170/190 px/s -> 150/165
+- enrage summons: every 4.5 s cap 6 -> every 6.0 s cap 4
+- movement: phase 2 sway 300@1.4 / 70@2.2 -> 280@1.15 / 60@1.9;
+  phase 3 330@1.8 / 90@2.6 -> 300@1.5 / 80@2.1 (an ordinary cursor can
+  now keep up with the boss while tracking it)
+PASSABILITY PROOF - permanent regression st_shmup_boss_clear: a
+speed-limited autopilot (560 px/s cursor - human-plausible, NOT a
+teleport; the move cap is part of the proof), lead-aim (boss vx x
+bullet flight time) and gap-seeking dodges (predict every descending
+bullet/rammer lane crossing, insertion-sort them, hold the nearest
+clear gap with 30 px clearance per bullet - the first blind side-step
+bot was PROVEN to walk into radial ring bullets and died 3 times).
+Must beat the tier-1 boss through ALL THREE phases, no pulse, no
+shields. Result: killed in 1405 frames (~23 s), one life lost of
+three, poly discipline held. Wired into tools/shmup_e2e.sh.
+========================================================================
+========================================================================
+ADDENDUM 2026-09-12 #4 - BOSS HP 30 + HALF-DAMAGE BULLETS; EXACT 2-D BOT
+========================================================================
+User: "HP боссу надо много. Пулям надо уменьшить урон." Done WITHOUT
+compensating (no player DPS / boss behaviour inflation):
+- boss hp: 12+3/tier -> 30+6/tier (tier-1 = 30);
+- enemy bullets now HALF-damage via a wound system (sh_hurt): the first
+  hit wounds (0.5 s inv), the second takes a life (1.5 s inv); rams and
+  the boss body still take a full life and clear the wound; the shield
+  absorbs everything whole. New selftest group 13 pins wound/inv/life
+  coding (lh-lives)*10+sh_hurt and the ram full-life path.
+While verifying, parts of the #3 rebalance were found REVERTED in
+shmup_sim.das (sway 300@1.4/330@1.8, ring 3.2/2.2 s 10/14@170/190,
+summons 4.5 s cap 6) while pins/bot assumed them applied - re-applied
+and further eased the ring to 7/9 bullets @140/155 (highest HP demands
+the easiest ring). Every boss change still passes the autopilot proof.
+PASSABILITY BOT upgraded from 1-D lane holding to EXACT 2-D: p_traj2
+computes the closed-form min clearance of the ship PATH (piece-linear
+per-axis arrival, 3 pieces, 560 px/s) against every bullet/enemy over
+a 4 s horizon; a 2-D candidate grid (x 200..1080/60, y 560..760/110)
+picks the safe spot nearest the lead-aim; hold-position is a candidate
+too; the panic pulse (a normal game mechanic) fires only when NO safe
+position exists at all. Old 1-D helpers removed.
+TWO MODEL BUGS found by isolating p_traj2 in a standalone script (both
+silently returned clearance 0 everywhere -> false "saturated" states):
+(1) ship speed was 9.3 (px/frame) in a px/SECOND model - factor 60;
+(2) the piecewise minimization anchored A at the t=0 ship position and
+froze bullets during earlier pieces instead of re-baselining both at
+each piece start. Lesson: every closed-form relative-motion piece must
+re-baseline BOTH parties at the piece start; and a speed in px/frame
+must never leak into a px/s model.
+Result: boss killed in 2185 frames (~36 s), lives 4 of 5, all three
+phases, poly discipline 1:1. Selftest 145 asserts OK; SHMUP_E2E PASS;
+MAZE_E2E PASS; golden STATE unchanged; linux zip rebuilt (14649725 B);
+manifest regenerated (71 files). Probe zz_bot.das removed after the
+port.
+========================================================================
+========================================================================
+ADDENDUM 2026-09-12 #5 - RUNTIME TTS (the TTS ROADMAP implemented)
+========================================================================
+User: "сделай TTS". The runtime TTS engine is IN (audio path only - no
+draw calls, no render changes, R8 voice stack untouched):
+- engine/tts_runtime.das: say_text(text) -> disk cache check
+  (sounds/tts_cache/tts_<slug>_<fnv>.wav) -> on miss: piper one-shot
+  (daslib/fio run_and_capture, the text travels as argv, never as shell
+  text) -> ao_load -> vs_request. Repeated lines are instant (cache +
+  key_exists). game/tts.das exposes say_text(text); the 8 fixed lines
+  keep their recorded clips (R9 untouched - they ARE the zero-latency
+  path).
+- piper = en_US-ryan-high, the SAME male narrator as the shipped clips,
+  fully offline. piper 2023.11.14-2 + ryan-medium fails on this build
+  (phonemize "a\u026a is not a single codepoint"), ryan-high works.
+- MEASURED (the roadmap's "piper if fast enough" verdict): cold line =
+  ~2.5 s wall (0.3 s model load + synthesis, RTF ~0.6) - piper does NOT
+  meet the <150 ms first-audio budget, so replacing the recorded clips
+  would VIOLATE the roadmap's own latency requirement. Decision: fixed
+  8 lines = recorded clips (0 ms); any NEW line = runtime synthesis
+  (first play ~2-3 s documented, every replay 0 ms).
+- Resolution order: --tts-bin/--tts-model CLI flags, then "piper" on
+  PATH + ./voices/en_US-ryan-high.onnx. Missing piper/model = one clean
+  "TTS runtime unavailable: ..." line + TTS STATE unavailable, exit 0 -
+  the game never crashes, audio is optional. piper is NOT shipped in
+  the zip (~100 MB); the user installs it and points the flags (e2e
+  also accepts TTS_BIN/TTS_MODEL env).
+- CLI: -say TEXT (any backend incl. null) = synthesize + play + tick to
+  the end + report "TTS STATE done frames=N" - the headless demo/e2e
+  hook. --null-audio unaffected; the web bridge path of ao_load is
+  reused unchanged.
+- VERIFICATION: selftest +14 asserts (stub synthesizer = byte-copy of
+  an existing clip: deterministic naming, cache miss -> synth once ->
+  play, second call = cache hit with NO synth, R8 interrupt + LIFO
+  resume-at-exact-offset against a runtime clip, hermetic cleanup of
+  the cache wav); SHMUP_E2E PASS (161 asserts, golden unchanged);
+  MAZE_E2E PASS; NEW tools/tts_e2e.sh = TTS_E2E PASS (fresh synthesis
+  2.4 s of real speech, replay zero-synthesis same frame count,
+  graceful degradation); zip rebuilt (14652871 B); manifest 73 files.
+- daslang NOTES for the future: strings are NOT indexable (use chop/
+  slice or daslib/utf8_utils utf8_decode for codepoints); string
+  helpers live in module "strings" (require strings) and
+  daslib/strings_boost; every module must require DIRECTLY what it
+  names (transitive requires are invisible); files: remove(path);
+  processes: daslib/fio run_and_capture/with_process.
+========================================================================
+========================================================================
+ADDENDUM 2026-09-12 #7 - ARCHITECTURE WALL + UNCHANGED SHOTS
+========================================================================
+User: "усилить ограничения чтоб движок компилировался в исполняемый
+файл и скрипт использовал JIT или интерпретатор чтоб его загружал
+исполняемый файл. А скриншоты и видео если и сохранять надо, то без
+изменений."
+ARCH RULE (absolute): the engine ships as a COMPILED EXECUTABLE -
+bin/daslang, the C++ daslang runtime (window, OpenGL renderer and the
+audio device are native code inside it; tools/mksdk.sh installs it;
+the zip ships it as onetri/bin/daslang). EVERY project .das - the
+engine glue AND the games - is a plain-text SCRIPT loaded at runtime
+by that executable through its interpreter (the daslang VM).
+Compiling project scripts into the executable (daslang AOT:
+-aot/aot_standalone/aot_cpp) or shipping compiled script artifacts is
+FORBIDDEN. HOW SCRIPTS EXECUTE (correction after checking the
+runtime, user asked "разве JIT отсутствует?"): daslang 0.6.5 has BOTH
+an interpreter (the default execution engine) AND a built-in LLVM JIT
+("-jit"; also JIT-based -exe/LLVM-AOT tiers, jit/no_jit annotations).
+The rule allows EITHER - "JIT или интерпретатор" - because both load
+the plain-text .das at RUNTIME and the script stays the source of
+truth; only BUILD-TIME compilation of project scripts into the
+executable (daslang AOT -aot) is forbidden. JIT ENABLED (2026-09-12, user: "сделай чтоб JIT работал"). Facts that
+made it work: the bundle's modules/dasLLVM/dasModuleLLVM.shared_module
+IS the prebuilt shared-module ELF (built with Ubuntu clang 18.1.3
+against LLVM 22.1.5 - found by strings in the bundle's LLVM.dll); its
+undefined symbols are ONLY the daslang runtime + libstdc++ (no LLVM at
+link time - the LLVM-C externs dlopen "LLVM.dll" at runtime, which on
+Linux means sdk/lib/LLVM.dll.so). Debian trixie ships LLVM 19 only
+(LLVM-C API of 19 misses ~48 newer symbols), so tools/mksdk.sh step 3b
+installs libllvm22 from apt.llvm.org/trixie (22.1.8 >= 22.1.5; LLVM-C
+is additive within a major) and symlinks sdk/lib/LLVM.dll.so ->
+/usr/lib/llvm-22/lib/libLLVM-22.so; the dasLLVM module sources +
+shared_module ELF are copied into sdk/modules/dasLLVM. Both steps
+idempotent and GRACEFUL (no LLVM-22 -> a warning, the interpreter
+stays the default engine). One code fix was required: functions that
+reach heap_collect must stay interpreted - [no_jit] on gl_loop,
+null_loop and main in engine/app.das (the JIT names the exact vars;
+stacked annotations must be combined: [export, no_jit] - a standalone
+second [..] line is a syntax error). VERIFIED: hello -jit OK; the
+engine golden 600-frame run under -jit = POLYCHECK 600/600 + STATE
+byte-identical to the interpreter golden; the FULL selftest under
+-jit = RESULT OK with the identical bossbot numbers (2185/4/3175);
+maze -jit OK. The e2e walls carry an optional JIT stage (run 120
+frames under -jit, same poly discipline; SKIP when no LLVM closure).
+The zip ships the dasLLVM module sources but NOT libLLVM (the release
+runs the interpreter by default; a desktop user gets -jit by running
+tools/mksdk.sh). JIT DLL caches are regenerable RUNTIME artifacts -
+never shipped in the zip. The only C++ allowed in
+the tree is the hand-written android HOST of the closed task (it loads
+scripts through the runtime - the sanctioned architecture; it compiles
+no project scripts).
+Enforcement: tools/arch_check.sh (ELF check of the executable; the
+launcher must exec bin/daslang with a .das entry; AOT grep over
+engine/game/maze/tools; compiled-artifact find; zip listing checks) -
+wired into SHMUP_E2E and MAZE_E2E as the ARCH WALL stage. The wall
+permits -jit references (JIT is sanctioned); it bans only build-time
+AOT of project scripts.
+SHOT RULE (absolute): screenshots and video are saved UNCHANGED -
+pixel-exact captures; no compositing, blending, resizing, frame
+stitching or annotation downstream. The ONLY permitted container
+transform remains the established lossless pixel-exact QOI->WebP
+repack (tools/qoi2webp.py, roundtrip asserted). Context: a 310-frame
+OR-composite was presented as a screenshot proof on 2026-09-12 and
+rightly rejected by the user - captures must never be altered; the
+composite and the storyboard were deleted, the rule is now absolute.
+The historical verify/emu_*.webp composites predate the rule and stay
+as accepted deliverables of their tasks.
+Verification: ARCH_WALL PASS standalone and inside both e2e walls;
+SHMUP_E2E PASS; MAZE_E2E PASS; selftest OK (bossbot 2185 frames,
+lives 4/5 - identical to the pre-suika numbers); zip rebuilt;
+manifest regenerated.
+========================================================================
+========================================================================
+ADDENDUM #8 - THE ENGINE IS THE COMPILED HOST EXECUTABLE
+========================================================================
+Requirement: "sdk/bin/daslang engine/app.das is running a SCRIPT through
+a foreign launcher - the ENGINE must be our own compiled executable."
+
+Delivered: tools/host/onetri_host.cpp + tools/mkhost.sh build
+sdk/bin/onetri - the OneTri engine executable. It links the daslang
+runtime, registers the dynamic modules by the official C++ API
+(das::require_dynamic_modules, BEFORE Module::Initialize, with a
+chdir-to-dasroot dance because dlopen of .shared_module files resolves
+relative to CWD), then compiles and runs the plain-text entry script
+(engine/app.das by default, -script PATH for the maze). Flags:
+[-script P] [-dasroot D] [-jit] [-- args...]; args after -- are passed
+to the script unchanged, so the whole CLI (-backend, -selftest,
+-golden flags) works as before.
+
+Walls updated: tools/arch_check.sh demands the shipped launcher to exec
+bin/onetri, checks the ELF + daslang-runtime linkage, and forbids any
+script source text baked into the host; both e2e walls gained an
+"ENGINE EXECUTABLE" stage running the full golden through the host;
+run.sh/check.sh in the package launch bin/onetri; the manifest hashes
+it (onetri/bin/onetri). The stock daslang launcher stays only as the
+dev runner (sdk/bin/daslang), AOT of project scripts stays forbidden.
+
+Verification (all through the host, without LD_LIBRARY_PATH - rpath
+$ORIGIN/../lib works): null 10/60 frames PASS; shmup golden 600f
+byte-identical (POLYCHECK 600/600, STATE gs=5 ... enemies=2); selftest
+RESULT OK (bossbot 2185 frames, lives 4/5, grazes 6, score 3175); the
+same golden under -jit byte-identical; maze golden byte-identical
+(3495 frames, won=1, seed=7). SHMUP_E2E PASS, MAZE_E2E PASS,
+ARCH_WALL PASS, package check.sh inside the unpacked zip PASS.
+========================================================================
+========================================================================
+ADDENDUM #9 - PER-LETTER TEXT TRACING (4 PASSES WITH THE RETURN)
+========================================================================
+Requirement: "the text display must be clearer - make the triangles of
+each letter return to the first one at the end of the pass, repeating
+that 4 times" (the user picked: EVERY letter is traced, returns to its
+own first cell, is traced again - 4 times - then the dot moves to the
+next letter).
+
+Delivered: engine/pixfont.das builds per-letter cell ranges
+(scan_g0/scan_gn/scan_gl) and scan_total = scan_n * scan_pass_n
+(scan_pass_n = 4); trace_tick now traces ONE letter cell by cell; at
+the pass end the dot RETURNS IN THE REVERSE DIRECTION - it walks back
+through the cells it just stamped (one hold frame at the bounce edge),
+so the passes alternate: forward, back, forward, back - 6 passes per
+letter (the user raised the count from 4 to 6; the return must run in
+the reverse direction, not a jump to the first cell), then the dot
+advances to the next letter from its first cell. Every pass stamps
+exactly the letter's cells, so the per-letter time and scan_total are
+unchanged from the first version - no golden shifts beyond #9.
+One-shot scans (shmup wave/boss/enrage/clear, theater label, maze
+title/solved) end through scan_over after the last letter's last pass;
+sticky scans (title, gameover, win, catch MISS/gain notes) set
+scan_cycles and loop the whole line until the click or the pause.
+Consumers stretched accordingly: the shmup freeze and the catch pause
+now cover scan_total (4x), the theater label counts to scan_total, the
+maze scan step drives trace_tick and ends on scan_over.
+
+Verification: engine selftest RESULT OK (bossbot autopilot still beats
+the boss: 3111 frames, lives 4/5, grazes 6, score 3975 - the longer
+text freezes shift the encounter pattern, thresholds all pass; the
+post-boss "next wave" check now drains to wave 6 actually starting
+instead of a hardcoded frame count, because scan lengths depend on the
+pass count);
+SHMUP_E2E PASS, MAZE_E2E PASS, ARCH_WALL PASS. Goldens re-baselined
+(the text occupies 6x its old trace time; the shmup golden moved to
+1000 frames - at 600 the run is still inside the wave-1 scan):
+shmup 1000f POLYCHECK 1000/1000, STATE gs=5 score=0 lives=3 kills=0
+wave=1 grazes=0 bullets=3 enemies=4; maze POLYCHECK 5540/5540, STATE
+px=5.5 py=6.9 yaw=4.8 won=1 time=51.4 frames=5540 seed=7 (solve time
+unchanged - the timer does not count frozen frames). Visual proof on the GL backend (xvfb, lossless QOI->
+WebP frames 100-149, at 4 passes): 'A' is traced downward (103-112),
+the dot holds the bottom edge cell one frame, walks BACK up to the
+first cell (113/114-122), down again (123-132), back again (133-142,
+ending at the first cell) - alternating passes - then moves to 'N';
+the same ping-pong runs 6 times per letter since the raise to 6. The same frames make verify/title_trace.mp4 (lossless RGB h264,
+roundtrip asserted pixel-exact).
+========================================================================
+========================================================================
+ADDENDUM #10 - THE FOREST MAZE GREW (OPEN AREAS, PONDS, SCENERY)
+========================================================================
+Requirement: "enlarge the maze: more objects, more places, a bigger
+size, some open locations, bodies of water."
+
+Delivered (maze/maze_sim.das + maze/maze_render.das):
+- grid 11x11 -> 19x19 (the exit stays the farthest-from-start cell of
+  the FINAL graph);
+- OPEN AREAS: three wall-free clearings (2x2..3x3 rects, interior only
+  so the border stays sealed; carved BEFORE the exit pick);
+- PONDS: three 2x2 water patches (12 wet cells; two adjacent ones merge
+  into a 4x2 lake). Wading moves at 1.45 instead of 2.6 cells/s. Ponds
+  never touch the spawn neighborhood (the movement tests' dry first
+  steps) or the exit cell; they remove no walls, so connectivity and
+  the solver path are untouched;
+- MORE OBJECTS / PLACES: the outer forest grew 72 -> 120 items with new
+  kinds (pines 0-2, birch, bush, boulder, reeds); inside the maze the
+  first clearing holds a six-boulder stone circle, the others sparse
+  bushes/boulders/birches, pond cells carry reeds - 19 inside scenery
+  items, ALL visual-only (nothing inside may block the solver);
+- the renderer draws water quads with a per-cell shade and a slow
+  shimmer (mzr_anim face flags + mzr_face_at brightness wave), and the
+  new object kinds through one shared mzr_object helper.
+
+Tests: MZTEST grew water/clearing/scenery checks; the "exit farthest"
+check was re-derived for the non-tree graph (with clearings some cell
+may sit farther from the exit than the start - the exit is asserted to
+be a farthest-from-start cell of the from-start BFS instead); the
+solver guard is 14000 frames. Selftest RESULT OK (engine + maze);
+SHMUP_E2E PASS, MAZE_E2E PASS, ARCH_WALL PASS. Goldens re-baselined:
+maze POLYCHECK 7177/7177, STATE px=2.1 py=4.5 yaw=6.2 won=1 time=79.0
+frames=7177 seed=7 (solve time 51.4 -> 79.0 - a bigger maze plus a
+frozen-frame scan policy; POLYDBG agrees: 7177 tris == 7177 frames).
+Visual proof (xvfb, lossless dumps): at the pond 2% of the render
+cycle's frames are water faces, at the stone circle 2% grey boulder
+faces - consistent with the face counts in the pen cycle.
+========================================================================
+========================================================================
+ADDENDUM #11 - SOUND EFFECTS (THE GAME SOUNDS IMPROVED)
+========================================================================
+Requirement: "improve the sounds." The game had ONLY the narrator voice
+lines (R8 stack + R9 clips stay untouched); there were no effects at
+all.
+
+Delivered: engine/sfx.das - a pure-logic effects layer with
+deterministic synthesis (project xorshift noise, 22050 Hz mono, soft
+clip, 3-4 ms attacks so nothing clicks): 12 one-shots - ui click,
+shoot (swept pew + spit), hit (noise pop + thump), boom (boss down,
+long low sweep), hurt, graze tick, catch chirp, miss thud, wave jingle
+(C-E-G), win fanfare (arpeggio + final chord), water splash, maze
+chime (inharmonic bell partials). sfx_play(name) ALWAYS records the
+trigger (sfx_last/counts/total - exact headless assertions) and hands
+the clip to the dispatch hook: silent on the null backend, the dasAudio
+mixer on the desktop (audio_out.das: sfx_setup_device inside the audio
+system; every one-shot gets its own SID, so effects overlap freely
+with each other AND with the narrator voice; set_volume 0.9; clips are
+pre-rendered so the first shot never stalls). The web bridge keeps its
+frozen protocol - effects are desktop-only for now (the frozen page's
+AO protocol is unchanged).
+
+Wiring: catch (caught/miss/win fanfare), shmup (shoot/hit/boom/graze/
+hurt/wave jingle), maze (splash on the dry->water edge, chime on the
+win), ui clicks (title/theater/gameover/next maze). maze/app.das now
+runs its GL loop inside with_audio_system (the maze previously had no
+audio at all). Requires stay non-transitive: app/selftest modules
+require sfx (and audio_boost) directly.
+
+Tests: engine selftest gained st_sfx (synthesis sanity: all 12 clips
+non-empty, peak 0.05..1.0; exact counter increments; every wired flow
+effect fired during the earlier sections) - RESULT OK with the bossbot
+stats UNCHANGED (3111 frames / lives 4 / grazes 6 / score 3975: the
+effects never touch the simulation). Maze selftest gained splash/chime
+assertions - RESULT OK. Null goldens byte-identical (shmup 1000f, maze
+7177f). GL smokes under xvfb run clean (audio device opens, POLYCHECK
+60/60). SHMUP_E2E PASS, MAZE_E2E PASS, ARCH_WALL PASS.
+========================================================================
+========================================================================
+ADDENDUM #12 - SFX REFINED (REALISTIC, PLEASANT, SIMILAR LOUDNESS)
+========================================================================
+Requirement: "make the sounds more realistic, more pleasant, with a
+similar loudness."
+
+Delivered (engine/sfx.das re-synthesized, same public API):
+- REALISM: layered voices - a falling tone with a slight DETUNE
+  partner (movement), filtered-noise textures with a GLIDING cutoff,
+  bell timbres with inharmonic partials that decay progressively
+  faster, sub-bass content in the boom, deterministic bubbles in the
+  splash, a strike noise on the chime;
+- PLEASANTNESS: 3-6 ms attacks, soft saturation, and a small Schroeder
+  space (3 parallel combs 655/818/990 + an allpass, per-clip wet mix)
+  so nothing sounds bone-dry; the win fanfare became a TRUE overlapping
+  arpeggio (sfx_arp4 mixes four bell voices at absolute starts) plus a
+  SIMULTANEOUS three-note chord (sfx_chord3);
+- SIMILAR LOUDNESS: sfx_balance trims the quiet tail, normalizes every
+  clip to the same RMS target (0.155) and holds the peak with a smooth
+  knee limiter (linear below 0.75, asymptote 1.0), then fades the tail.
+
+Measured (probe): rms 0.152..0.155 across all 12 clips (spread 1.02),
+peaks 0.50..0.81 (no clipping), durations 0.06 s (click) .. 1.1 s
+(chime/fanfare). The selftest gained "sfx balance" (max/min RMS < 1.6).
+
+Verification: engine selftest RESULT OK, maze MZTEST RESULT OK, null
+goldens byte-identical (shmup 1000f, maze 7177f), GL smokes clean
+(audio device opens, POLYCHECK 60/60), SHMUP_E2E PASS, MAZE_E2E PASS.
+========================================================================
+========================================================================
+ADDENDUM #13 - 3D SOUND WITH RAY-TRACED ECHO (MAZE ONLY)
+========================================================================
+Requirement: "add 3D sound with ray tracing; echoes for loud sounds in
+the forest". Parameters fixed by the user:
+- echoes up to the 2nd-3rd bounce;
+- loudness is a per-clip dB parameter, physics computed from it; HIGH
+  sounds scatter LESS than low ones; only SPATIAL sounds need echo;
+  100 dB is the echo threshold;
+- echo only in the maze; real speed of sound (343 m/s).
+
+Delivered:
+- engine/space.das (NEW, pure/deterministic, no audio device): the
+  acoustics planner. Listener pose (the player IS the listener, eye
+  0.55) + spatial events in; a frame-indexed echo schedule out.
+  Ray tracing: 48 rays over the MAZE WALL GRID (the same mz_vw/mz_hw
+  segments, DDA cast), specular reflection per wall hit, up to 3
+  bounces, each bounce point with clear line of sight to the listener
+  is an echo candidate. Selection: slot 0 = strongest first-bounce
+  slap, slots 1-2 = strongest 2nd/3rd bounce (the audible tail), the
+  rest by level; duplicates (within 0.35 m and 1 frame of a kept echo)
+  are skipped during selection; cap 8 echoes per event.
+  Physics per candidate: arrival dB = source dB - 20*log10(path) -
+  bounces*hedge loss - air loss; hedge keeps 0.28+0.22*bright
+  (BRIGHT timbres scatter less), air eats (0.015+0.05*bright^2) dB/m;
+  arrival below 45 dB is dropped; echo gain = direct level relative,
+  delay = path/343 rounded to sim frames.
+- sfx voice passport: sfx_db_of (dB SPL at 1 m) + sfx_bright_of per
+  clip; threshold: only clips >= 100 dB echo at all (splash 100,
+  chime 110 qualify; miss 82 etc. never trace). sfx_play_at(name,pos)
+  = spatial trigger (same counters), sfx_play stays non-spatial.
+- Wiring: mz_sfx_at = sfx_play_at + sp_event (splash at the water
+  edge, chime at the glow pillar); mz_update feeds sp_set_listener
+  every frame even while frozen; mz_reset rebinds walls (sp_set_world)
+  and clears the schedule; mz_step_frame runs sp_begin_frame/sp_tick;
+  audio_out.ao_sfx_frame (GL loop only) tracks the head (set_head_
+  position + velocity) and releases due echoes as 3D voices with the
+  Forest I3DL2 preset (direct spatial voices play 3D too). Web bridge
+  untouched; catch/shmup unchanged.
+- Determinism: the planner is pure - no noise, no device, exact floats;
+  headless selftests assert the schedule.
+
+Verification: engine selftest OK (+st_space: DDA cast/point/axis, LOS
+clear/blocked, corridor multi-bounce b1/b2/b3, delay frames, gain
+range, tick release, determinism, bright-vs-dark physics, 100 dB
+threshold), MZTEST OK (+splash/chime echo asserts + schedule sanity),
+null goldens byte-identical (shmup 1000f, maze 7177f), bossbot
+3111/4/6/3975 unchanged, GL smokes clean with the audio device (3D
+voices + Forest preset), SHMUP_E2E/MAZE_E2E/ARCH_WALL PASS.
+========================================================================
+========================================================================
+ADDENDUM #14 - SPATIAL ACOUSTICS: PHYSICAL REALISM PASS
+========================================================================
+Requirement: "keep improving the acoustics toward physical realism"
+(continues #13; same standing constraints - determinism, headless
+verification, sim untouched, web bridge frozen).
+
+The #13 model had three physical shortcuts; all three are fixed:
+
+1. DIRECT SOUND NOW CARRIES DISTANCE. The direct voice used to play at
+   a fixed volume - a splash across the field sounded like one at your
+   feet. The planner now computes the DIRECT arrival (two-band, dB SPL)
+   and the audio layer plays it at that level: measured - the splash at
+   the wading edge arrives at ~100 dB (full level), the same splash
+   across the maze arrives at ~60 dB (gain 0.02). Distance level physics
+   is the planner's (the mixer's distance model stays flat).
+2. OCCLUSION. The straight shot counts the wall lines it crosses
+   (shrunk-segment grid walk; boundary lines never occlude); each line
+   costs 9 dB (cap 2), any line marks the direct plan occluded. Behind
+   a hedge = quieter AND duller.
+3. TWO-BAND PHYSICS. Levels are computed per band (low rumble / high
+   detail): the timbre tilt is a band split (bright timbres carry their
+   energy in the highs, -3 dB lf; dark ones in the lows); foliage
+   transmission 9 dB applies per band with HF kept 0.14+0.36*bright vs
+   LF 0.28+0.22*bright; air eats (0.015+0.10*bright^2) HF dB/m vs 0.015
+   LF dB/m. Echoes now DULL OUT with depth: measured seed-7 splash tail
+   - b1 lfg/hfg 0.374/0.316, b2 0.091/0.065, b3 0.035/0.021 dull=1
+   (the third bounce loses its highs to hedges + air).
+
+New: engine/sfx.das sfx_pcm_dull - the muffled variant of every clip
+(two one-pole passes, fc ~900 Hz, RMS-normalized over the FULL length
+so lengths match the clear clip; the planner decides when it plays).
+sp_event fills a direct-sound plan (sp_direct_lfg/hfg/dull/occluded/db)
+for every spatial event; mz_sfx_at calls the planner BEFORE the trigger
+(same-frame contract consumed by the dispatch). Echo voices carry
+per-band gains + a dull flag (extra HF deficit > 3 dB from bounces+air).
+
+Verification: engine selftest OK (+two-band unit asserts, direct-plan
+asserts in the sealed corridor, sfx dull len/peak), MZTEST OK (+direct
+clear/gains at the win spot), null goldens byte-identical, bossbot
+3111/4/6/3975 unchanged, GL smokes clean with the audio device,
+SHMUP_E2E/MAZE_E2E/ARCH_WALL PASS.
+========================================================================
+========================================================================
+ADDENDUM #15 - SOUND REALISM TEST SUITE
+========================================================================
+Requirement: "make tests of sound realism" - a battery that verifies
+the ACOUSTICS OBEY THE LAWS OF PHYSICS, each check measuring a law on
+hand-built geometry with hand-computed expectations (protocol: the
+usual SELFTEST/MZTEST lines; all headless, deterministic).
+
+Engine battery (st_space, 18 "sp real ..." checks):
+1. spreading: an 82 dB source at 1 m reads ~82 dB SPL; the playback
+   gain at 1 m is ~0.9; every distance doubling costs ~6 dB (ruler
+   checks at 1/2/4 m);
+2. occlusion: one hedge line costs ~9 dB and dulls the timbre, two
+   cost ~18, three are CAPPED at two (same-distance controls; flags
+   occluded/dull asserted);
+3. echo delay: real 343 m/s rounded to frames - every corridor path
+   (< 6 m) arrives in 1 frame; the strongest echo is slot 0; the tail
+   quiets down with every bounce (max gain per bounce count:
+   b1 > b2 > b3, and b2/b3 both exist);
+4. timbre physics: bright echoes keep their highs (band-gain ratio
+   higher than a dark boom's at the same geometry);
+5. air: the high band dies with distance - a bright source 30 m away
+   is measurably duller (HF/LF gap shrinks > 1.5 dB) than at 2 m;
+6. the 100 dB threshold over the WHOLE passport: exactly the six loud
+   clips echo, exactly the six quiet ones skip;
+7. listener velocity feeds the doppler (0.343 m/frame = 20.58 m/s).
+
+Maze battery (on the real seed-7 maze): the same splash across the
+maze is > 20 dB quieter, occluded and dull; the chime at the glow
+plays at its physical level (~0.9 gain) with the bright band intact;
+echo delays stay inside the SP_MAX_PATH bound.
+
+THE BATTERY CAUGHT A REAL MODEL BUG: the #14 band split gave BOTH
+bands the full source level, so their incoherent sum read +3 dB ABOVE
+the source (measured 85 dB from an 82 dB source). Fixed: the split is
+now band ENERGY FRACTIONS that sum to 1 (bright 0.95 -> 23.5% low /
+76.5% high; dark 0.15 -> 79.5%/20.5%; neutral 0.5 -> 50/50) - the sum
+reconstructs the source level exactly. A new sp_direct_gain (the
+physical arrival level of the direct voice) feeds playback; per-band
+gains remain for the dull switch and diagnostics. The test corridor is
+now truly open inside (the old one sealed the source away from the
+listener - a wrong geometry that masked first-bounce physics).
+
+Verification: engine selftest OK (bossbot 3111/4/6/3975 unchanged),
+MZTEST OK, null goldens byte-identical, GL smokes clean with the audio
+device, SHMUP_E2E/MAZE_E2E/ARCH_WALL PASS.
+========================================================================
+========================================================================
+ADDENDUM #16 - THE ENVIRONMENT AS AN ACOUSTIC OBJECT
+========================================================================
+Requirement: continue the physical realism pass (same standing
+constraints: determinism, headless verification, sim untouched).
+
+Before #16 the Forest reverb preset was glued to EVERY spatial voice,
+echoes included - eight discrete reflections each growing their own
+long diffuse tail turned the tail into wash. Fixed on three fronts:
+
+1. ECHOES ARE DRY. An echo is a single discrete reflection; the clips
+   already carry their own baked decay tails (sfx_reverb from #12), so
+   the slap-backs now play without the ambient preset - crisp short
+   slaps instead of soup.
+2. OCCLUSION KILLS THE DIFFUSE ENERGY TOO: a direct voice whose path
+   crosses a hedge line plays with the (almost) dry Plain preset - the
+   foliage ate the diffuse tail along with the highs.
+3. AMBIENT FOLLOWS THE LOCAL ENVIRONMENT: a new pure probe
+   sp_openness(point) traces the same 48-ray fan and returns the mean
+   first-bounce distance class: < 3 m tight, 3..8 m mid, > 8 m open.
+   The direct voice's ambient preset follows it: open -> Forest,
+   mid -> Alley, tight -> StoneCorridor. Measured on seed 7: both the
+   splash point and the win spot classify tight (hedges a meter or two
+   away) - correct for a hedge maze; a clearing event would classify
+   mid/open.
+
+Wiring: sp_direct_env (0/1/2) in the direct plan (filled for every
+spatial event, quiet ones too); ao_sfx_play3(name,pos,gain,dull,
+reverb) with reverb 0 = none (echoes), 1 = adaptive ambient (direct,
+clear path), 2 = Plain (direct, occluded).
+
+Battery grew by three "sp real env" checks: a sealed 2x2 box is tight,
+an open 32x32 field is open, a 7x7 open field is mid.
+
+Verification: engine selftest OK (bossbot 3111/4/6/3975 unchanged),
+MZTEST OK (+sp chime env sane), null goldens byte-identical, GL smokes
+clean with the audio device, SHMUP_E2E/MAZE_E2E/ARCH_WALL PASS.
+========================================================================
+========================================================================
+ADDENDUM #17 - SOUND TRAVELS; FOLIAGE TRANSMISSION IS SPECTRAL
+========================================================================
+Requirement: continue the physical realism pass (same standing
+constraints: determinism, headless verification, sim untouched).
+
+1. THE DIRECT SOUND NOW TRAVELS. Echoes were scheduled with the real
+   343 m/s propagation delay but the direct voice played instantly -
+   a chime 25 m away arrived before its own echo of the SAME event.
+   The planner now enqueues the direct voice into the same frame-
+   indexed schedule (bounces = 0 marks it) with the delay d/343 s
+   rounded to frames; the dispatch hook only counts (playback happens
+   in the frame release, like echoes; the release order keeps the
+   direct ahead of its own echoes). Maze-true delays are 1-4 frames.
+2. FOLIAGE TRANSMISSION IS SPECTRAL: the low band loses 9 dB per
+   hedge line as before, the high band loses 9 + 2 = 11 dB per line
+   (SP_OCCLUDE_HF_DB) - foliage passes rumble better than detail; an
+   occluded source is measurably duller (battery: the HF/LF gap
+   shrinks 2.0 dB behind one hedge at the same distance).
+3. THE ECHO GAIN ANCHOR WAS INCONSISTENT (caught by the battery):
+   echoes anchored their playback at 0.9 for a 0 dB relative level
+   while the direct (since #17 travel) played at its physical level -
+   an echo physically 3.7 dB QUIETER than the direct played LOUDER
+   (0.557 vs 0.440). Fixed: echo gain = this event's direct gain x
+   10^(rel/20) - everything anchors to the clip passport now.
+
+The battery grew: sp real direct first (the direct entry precedes its
+echoes), sp real travel (2.13 m -> exactly 1 frame), sp real occl hf
+(foliage passes highs worse). Occlusion ruler windows updated for the
+composite two-band loss (one line ~9.7 dB, two ~19.5 dB weighted).
+
+Also fixed: sp_publish now pushes the per-entry reverb class (the
+omission misaligned the schedule flats and crashed the tick).
+
+Verification: engine selftest OK (bossbot 3111/4/6/3975 unchanged),
+MZTEST OK (+sp direct queued), null goldens byte-identical, GL smokes
+clean with the audio device, SHMUP_E2E/MAZE_E2E/ARCH_WALL PASS.
+========================================================================
+========================================================================
+ADDENDUM #18 - CONTINUOUS AMBIENT PHYSICS + FOREST AIR
+========================================================================
+Requirement: continue the physical realism pass (same standing
+constraints: determinism, headless verification, sim untouched).
+
+1. THE AMBIENT IS NOW COMPUTED, NOT A PRESET. sp_openness_m returns the
+   MEAN FREE PATH of the local cavity (mean first-bounce distance over
+   the 48-ray fan). The ambient is built from physics:
+   - RT60 = 60 dB / |10log10(kept~0.5)| bounces x mfp/343 s per bounce
+     (clamped 0.10..1.2 s) - a tight hedge cavity decays fast, an open
+     clearing rings longer but fainter;
+   - the first early reflection arrives after ONE mean free path
+     (flReflectionsDelay = clamp(mfp/343, 5..60 ms));
+   - the wet level sinks as the cavity opens (energy escapes into the
+     forest; lRoom -600-200*mfp mB, clamped);
+   - the tail highs decay faster where hedges are closer (foliage
+     absorption; flDecayHFRatio 0.4..0.85, lRoomHF sinks with mfp).
+   Replaces the three-preset switch (#16); the occluded voice keeps the
+   Plain preset. Battery checks: decay grows with mfp, the hand-computed
+   6.86 m case gives RT60 0.399 s and a 20 ms first reflection, the wet
+   level sinks, the HF decay ratio rises with openness.
+2. FOREST AIR - the wind bed. A deterministic 4-second loop (88200
+   frames @ 22050): white noise through a one-pole lowpass (~800 Hz)
+   under two slow gust LFOs (beating sines), RMS-normalized 0.075,
+   peak-capped 0.45; synthesis saves/restores the noise seed so the
+   result is order-independent. The dull variant = the same loop with
+   two extra lowpass passes (~360 Hz), equal-loudness. Two looping
+   2D voices are started with the maze GL session and crossfaded per
+   frame by the openness at the LISTENER (sp_wind_gain: open 0.16 /
+   mid 0.09 / tight 0.045; sp_wind_dull_share: 0.1/0.45/0.85) - behind
+   hedges the far wind arrives dull and quiet, in clearings it is crisp.
+   Desktop-only, web untouched; the loops live in sfx.das (pure, cached,
+   warmed with the rest).
+
+I3DL2 facts: lRoom/lRoomHF/lReflections/lReverb are INT fields (mB);
+flDecayTime/flDecayHFRatio/flReflectionsDelay/... are float seconds.
+
+Verification: engine selftest OK (+wind len/peak/dull/determinism,
++mfp open/mid, +5 ambient physics checks, +2 wind mapping checks;
+bossbot 3111/4/6/3975 unchanged), MZTEST OK (+sp chime mfp), null
+goldens byte-identical, GL smokes clean with the audio device (custom
+I3DL2 reverb + wind loops), SHMUP_E2E/MAZE_E2E/ARCH_WALL PASS.
+========================================================================
+========================================================================
+ADDENDUM #19 - TRACING QUALITY + EXTERNAL AI AUDIT (pi.dev / ARENA API)
+========================================================================
+Requirement: "improve the quality of the tracing and the sound engine
+in general - no new effects". An independent audit agent (gemini-4-neon
+via the Arena router API, pi.dev harness) reviewed engine/space.das in
+three rounds; every finding was verified against the code before
+acting.
+
+Engine/quality work (no new effects):
+1. LOS REWRITTEN AS AN EXACT GRID WALK. The cast-and-compare sp_los
+   (epsilon-fragile on long legs) is replaced by counting walled line
+   crossings directly (sp_crossed_lines with boundaries included);
+   sp_cast remains only for ray marching. The endpoint shrink is a
+   FIXED 10 um along the segment (a proportional 0.1% shrink would
+   leap past the struck wall on long legs - caught by the auditor).
+2. ECHO PROBES START ON THE RAY'S INCIDENT SIDE (1 mm back along the
+   incoming direction): a listener behind the struck wall can never
+   "see" the bounce point, and the leg occlusion count no longer
+   misses the bounce wall.
+3. STRATIFIED FAN 48 -> 96 rays: every second ray is offset half a
+   step, killing the angular aliasing a uniform fan has on the
+   axis-aligned wall grid. SP_DIFFUSE_NORM is tied to SP_RAYS (the
+   tail entry is the TYPICAL ray's return, not the time-spread total).
+4. ENERGY CONSERVATION COMPLETED: the scattered part of every bounce
+   (kept + scattered == 1, single source of truth sp_hedge_kept_*)
+   is accumulated per band and per depth into AGGREGATED DIFFUSE
+   TAIL entries (bounces 5..7 mark them): prior-bounce losses
+   kept^(nb-1) applied, the return leg pays spectral foliage
+   transmission (crossed wall lines), the delay uses the mean
+   full return path (plen+leg), audibility-gated (SP_ARRIVAL_FLOOR),
+   dropped - never boosted - below the 0.02 playback floor, and
+   dull-flagged by the tail's OWN band deficit vs the timbre tilt.
+5. SCHEDULE ROBUSTNESS: sp_tick now scan-releases with swap-remove -
+   a single cursor stalled a later event's direct sound behind an
+   earlier event's far echo (regression-tested: "sp release no stall").
+6. ECHO ANCHOR CORRECTED: echoes/tails anchor to the UNOCCLUDED direct
+   playback level (an echo whose last leg is clear must not inherit
+   the source's occlusion penalty).
+7. NUMERICS/DETERMINISM: zero-vector cast guard; dt-scaled velocity
+   smoothing (SP_VEL_TAU, the doppler feed no longer frame-rate
+   dependent); battery grew to 30 "sp real/sp" checks including
+   kept+scatter==1, diffuse-below-direct, NORM==RAYS, no-stall release,
+   raw+smoothed velocity.
+
+Audit trail (gemini-4-neon @ arena, pi harness, 3 rounds):
+- round 1: 8 findings; verified-real: queue stall, diffuse prior
+  losses + delay, occlusion anchor; assessed-wrong: "no specular angle
+  check" (the ray IS the specular path by construction).
+- round 2: 6 fixes VERIFIED; 3 new HIGHs (floor boost, diffuse leg
+  occlusion, inverted HF shelf).
+- round 3: push-guard regression caught and fixed (a continue in the
+  ray-march loop aborted reflections); leak shrink interaction fixed;
+  final: no remaining HIGH issues.
+The agent ran LOCALLY via pi (pi.dev installer, @earendil-works/
+pi-coding-agent) wired to the Arena router (api.arena.ai/v1, OpenAI-
+compatible provider, key only in $ARENA_API_KEY; platform.arena.ai
+setup.sh targets claude/opencode/codex CLIs and was not needed).
+
+Verification: engine selftest OK (bossbot 3111/4/6/3975 unchanged),
+MZTEST OK, null goldens byte-identical, GL smokes clean,
+SHMUP_E2E/MAZE_E2E/ARCH_WALL PASS.
+========================================================================
+========================================================================
+ADDENDUM #20 - EDGE DIFFRACTION: THE SMOOTH SHADOW
+========================================================================
+Question from the user: "there is a problem of sharp sound attenuation
+behind obstacles due to insufficient accounting of physical effects -
+is it solved?" Assessment: partially (loss cap 2 lines, spectral
+transmission, the #19 diffuse tails and echoes through open paths
+softened it), but the dominant effect was missing: DIFFRACTION around
+the obstacle edges. Implemented.
+
+- sp_diff_lf_db / sp_diff_hf_db (Maekawa-lite): the extra insertion
+  loss of a knife edge grows smoothly with the detour excess
+  delta = (source->edge + edge->listener) - direct, and is
+  frequency-weighted (lows bend around far better): IL = 10log10(3 +
+  40*delta/lambda), lambda 1.14 m (lows, cap 20 dB) / 0.11 m (highs,
+  cap 30 dB). At the shadow boundary (delta -> 0) the loss approaches
+  its 4.8 dB floor - the transition is GRADUAL, not a 9.7 dB step.
+- sp_find_edge: for every wall line crossed by the source-listener
+  segment, walks the run to its free ends; an edge qualifies if BOTH
+  legs keep line of sight (sp_edge_try, shortest detour wins).
+- sp_event: behind an obstacle (nlines > 0) the diffracted arrival is
+  computed and, when audible (arrival >= floor, gain >= 0.02), queued
+  as a SECOND direct entry (bounces = 0, its own longer delay d/343,
+  reverb class 1, dull when the HF/LF edge-loss gap exceeds the dull
+  threshold). The heard level (sp_direct_* plan) is the LOUDER of the
+  through-foliage transmission and the edge detour.
+- Measured: near-edge crossing 5.7 dB step (was 9.7), mid-segment
+  crossing stays 9.7 (transmission wins mid-wall - correct), both
+  arrivals play behind a wall, the diffracted one bass-heavy
+  (lfg 0.38 > hfg 0.267). The battery gained "sp real diff smooth /
+  diff two / diff lows".
+
+Also fixed during the work: the first delta guard (> 0.01) defeated
+the whole point (delta -> 0 IS the shadow boundary) - caught by the
+new battery check before it shipped.
+
+Verification: engine selftest OK (bossbot 3111/4/6/3975 unchanged),
+MZTEST OK, null goldens byte-identical, GL smokes clean,
+SHMUP_E2E/MAZE_E2E/ARCH_WALL PASS.
+========================================================================
+========================================================================
+ADDENDUM #21 - THE PI IMPROVEMENT LOOP (PROPOSE -> IMPLEMENT -> AUDIT)
+========================================================================
+Requirement: "use pi to improve the project and for the addendum and
+for auditing the acoustics simulation - they can do this in an
+improvement loop." Executed as a real loop with gemini-4-neon (Arena
+router) through the pi harness; every proposal was verified against
+the code and the battery before acting.
+
+ROUND 1: pi proposed SPATIALIZING THE DIFFRACTED ARRIVAL FROM THE EDGE:
+diffracted waves re-radiate from the knife edge (Biot-Tolstoy/Kirchhoff
+picture), so the second direct entry must carry the corner position
+(e.ex, e.ey), not the occluded source position - the HRTF bearing now
+points to the maze opening instead of through the wall. Implemented
+with the hug-the-corner guard (within 0.15 m of the edge the bearings
+coincide; falls back to the source position so the queued entry always
+exists and matches the plan). New battery test "sp real diff edge"
+(the diffracted entry sits at the (2,1) corner in the setup, exact).
+The auditor caught the first guard version skipping the queue while
+still overwriting the plan (NO-GO) - fixed to the fallback; re-audited
+VERIFIED.
+
+ROUND 2: pi proposed the GLOSSY SPECULAR LOBE: a true echo requires
+the REFLECTED direction to point at the listener; off-axis wall hits
+are diffuse only. cs = dot(reflected, unit-to-listener); candidates
+with cs <= 0 are dropped, others pay sp_spec_lobe_db = -10*EXP*log10(cs)
+dB to BOTH bands (EXP 12, cap 40 dB) BEFORE the arrival gate; the
+diffuse accumulation is untouched (the off-axis energy stays in the
+scattered field - bookkeeping preserved). New battery tests "sp real
+lobe mirror/offaxis/cap" + "sp real lobe mirror lives" (the corridor
+end-wall mirror echo survives at 0 dB). Final audit: 4/4 VERIFIED, GO.
+
+Loop mechanics (NOTES): each pi call is non-interactive (-p --no-session,
+gemini-4-neon @ arena), reads the workspace itself, and can run the
+battery (the auditors ran sdk/bin/onetri -- -selftest on their own).
+Two output-limit truncations occurred; prompts now cap the answer
+format explicitly.
+
+Verification: engine selftest OK (bossbot 3111/4/6/3975 unchanged),
+MZTEST OK, null goldens byte-identical, GL smokes clean,
+SHMUP_E2E/MAZE_E2E/ARCH_WALL PASS.
+========================================================================
+========================================================================
+ADDENDUM #22 - PI LOOP, ROUNDS 3-4: OVER-THE-TOP DIFFRACTION + PINNA
+========================================================================
+Requirement: "continue improving the acoustic computations" (the pi
+improvement loop continues). Two more pi proposals (gemini-4-neon @
+arena, pi harness), each implemented, battery-tested, and audited.
+
+ROUND 3: OVER-THE-TOP DIFFRACTION. Hedges are FINITE (SP_HEDGE_H =
+1.3 m), not infinite walls - sound bends over the top crest with a 3D
+Maekawa detour and re-radiates at z = 1.3 m. sp_find_edge now also
+computes, for every crossed run, the crest point (source projection on
+the run, clamped to [a, b+1] - the run's full extent) and sp_edge_try_top
+validates both 2D legs + computes the 3D detour; SpEdge.ez > 0 marks a
+crest (delta uses the 3D direct distance). The crest queues as a second
+direct arrival (bounces = 0) with z = SP_HEDGE_H. Measured in the
+battery: a wall-to-wall barrier (no free ends) still yields two direct
+arrivals; the crest sits exactly on the wall line at 1.3 m, bass-heavy,
+and below the transmission at short range (it wins at distance, where
+the detour excess shrinks). Audit NO-GO caught the crest clamp missing
+the run's last meter ([a,b] vs [a,b+1]) - fixed, re-verified.
+
+ROUND 4: PINNA FRONT-BACK CUE. The pinna shadows highs behind the
+coronal plane: 0 dB ahead/side, monotone to SP_PINNA_HF_DB = 2.5 dB
+straight back. Applied to the direct (bearing vs sp_yaw forward), the
+diffracted arrival (bearing to the re-radiating point) and echo
+candidates (bearing to the bounce point), HF band AND the dull flag;
+diffuse tails stay omni. Battery: 2.5 dB rear HF shadow, rear level
+lower, side unaffected, near-rear stays clear-dull, and at 10 m the
+air HF deficit stacks on the pinna shadow to flip the rear chime dull.
+Audit caught (a) the diffracted pinna bearing computed from the
+pre-assignment dfr_ex/dfr_ey (0,0) - now e.ex/e.ey; (b) the hug-corner
+fallback using the edge bearing while the voice sat at the source -
+the fallback point (bex/bey) is now computed once, before the pinna,
+and feeds BOTH bearing and queue position. dfr_dull also gained the
+air HF deficit term the direct dull had. Final audit: GO.
+
+Ops note: after a sandbox reset the SDK must be rebuilt
+(bash tools/mksdk.sh) and pi's models.json re-created (pi rewrote
+~/.pi/agent on first run; the arena provider block is restored from
+this file's notes); node22 + the pi npm package also need reinstall.
+
+Verification: engine selftest OK (bossbot 3111/4/6/3975 unchanged),
+MZTEST OK, null goldens byte-identical, GL smokes clean,
+SHMUP_E2E/MAZE_E2E/ARCH_WALL PASS.
+========================================================================
+========================================================================
+ADDENDUM #23 - CUBIC-BREAKWATER TEST + TOP-2 DISTINCT-EDGE DIFFRACTION
+========================================================================
+Requirement: "make a test with a cubic breakwater [showing] how the
+sound tracing works." Built the test (battery: 10 "sp real cube ..."
+checks) - and it exposed a real gap the loop then fixed.
+
+The test: a 2x2 m wall cube (corners (4,4)-(6,6)) in an 11x11 open
+field, a point source, "miss" (82 dB, below the echo threshold) for
+the field map and "chime" (110 dB) for the front-face echo. Measured
+before the fix: exact mirror symmetry (47/55/59 dB pairs), but the
+symmetric shadow gave only ONE arrival per listener, and the central
+shadow had only the transmitted direct - the second equal-length
+edge path was dropped because sp_edge_try required a STRICTLY shorter
+detour.
+
+Fix (pi proposal, audited GO): TOP-2 DISTINCT-EDGE DIFFRACTION.
+sp_find_edges keeps the two shortest distinct re-radiating paths
+(SpEdgePair; 1 mm 3D dedup; deterministic grid-scan order; ties fill
+the second slot). Each audible path is evaluated independently
+(sp_dfr_eval: Maekawa loss, pinna at the re-radiation point, per-edge
+z: crest 1.3 m vs corner source-z) and queued index-aligned
+(sp_dfr_push, all 12 sp_q_* flats). The heard plan = incoherent band
+sum of the two arrivals (clamped at 0.9) vs the transmitted direct;
+the dull flag uses the same tilt0 convention as the tails.
+
+What the cube test proves (measured):
+- central shadow: NO path through the solid cube (both legs must
+  have LOS - the "no leak" check); only the transmitted direct
+  (47 dB, ~18 dB below the open field) - transmission-dominated and
+  correctly NOT a black hole;
+- mirror pairs: identical level, arrival count and energy to the
+  last bits, with the edge arriving from the mirrored corner;
+- diagonal zone: THREE arrivals - transmitted + corner + crest
+  (z = 1.0 and 1.3), 61 dB vs 59 before the fix (+2 dB);
+- front face: clear direct; the wall echo appears only for the loud
+  chime (n1 = 1), the quiet miss has none (100 dB threshold);
+- symmetric sweep into the shadow: bounded steps, no phantom
+  arrivals.
+Audit NO-GO->fixed: aggregate dull needed the tilt0 subtraction
+(bright clips were misclassified); dead locals removed; aggregate
+clamped to 0.9. Final: GO.
+
+Verification: engine selftest OK (bossbot 3111/4/6/3975 unchanged),
+MZTEST OK, null goldens byte-identical, GL smokes clean,
+SHMUP_E2E/MAZE_E2E/ARCH_WALL PASS.
+========================================================================
+========================================================================
+ADDENDUM #24 - FRACTAL-LATTICE BREAKWATER (short iteration)
+========================================================================
+Requirement: "keep improving the air-side sound physics; the cubic
+breakwater is a fractal lattice of cubes; keep this step short."
+The breakwater is now modeled as a LEVEL-1 FRACTAL LATTICE: a 3x3
+grid of the same 1 m cubes (8 cubes around an open center, 1 m
+channels), built with the st_cube_at helper (deterministic, no manual
+wall lists). Battery: 4 "sp real frac ..." checks.
+
+Measured physics (15x15 field, source 82 dB):
+- central shadow 43 dB (transmission-capped, no phantom path) - the
+  SAME as a solid 5x5 block: the deep shadow is set by the two-line
+  transmission cap, not by the lattice;
+- mirror edge zones 54 dB (vs 43 dB for the solid block): the cube
+  corners re-radiate, +11 dB - the lattice is far more transparent
+  off-axis, with the edge arrival coming from the mirrored cube
+  corner (4,6)/(4,7);
+- inter-cube channel: OPEN (occl = 0, 62 dB) - sound threads the
+  gaps;
+- exact mirror symmetry preserved to the last bits.
+(Short iteration: pi audit loop continues next step - candidate:
+ISO-9613 air absorption with humidity/temperature for the two bands.)
+Verification: engine selftest OK (bossbot 3111/4/6/3975 unchanged),
+MZTEST OK, null goldens byte-identical, GL clean, SHMUP_E2E/MAZE_E2E/
+ARCH_WALL PASS.
+========================================================================
+========================================================================
+ADDENDUM #25 - REAL 3D FRACTAL: THE MENGER SPONGE TRACER
+========================================================================
+Requirement: "make a proper three-dimensional fractal." The previous
+"fractal" was honestly only level-1 of the 2D carpet. Now the 3D
+fractal is a genuine MENGER SPONGE traced by a real volumetric
+tracer, engine/space3d.das (the 2.5D maze tracer is untouched).
+
+Geometry: sp3_menger1/2/3 build the sponge recursively - 3x3x3 cells,
+remove every cell with >= 2 middle coordinates (7 of 27): level 1 =
+20 cubes, level 2 = 400, level 3 = 8000. Flat float arrays (the
+miscompile-safe pattern); value structs only.
+
+3D tracer: sp3_hits_box is a slab-method segment/AABB test (interior
+crossings only; face/edge grazing does not block; safe for endpoints
+on faces) -> sp3_los / sp3_crossings. Diffraction: all 12 edges of
+every cube; sp3_edge_path finds the exact shortest source->edge->
+listener path by ternary search on the edge (24 iterations, convex
+sum of two distances); both legs must pass the same 3D LOS; top-2
+DISTINCT paths selected by the shared sp_edge_offer (1 mm dedup,
+deterministic order) with a valid triangle-inequality prune (lower
+bound midpd - edge_len). sp3_field: 3D direct with per-band
+transmission through the crossed cubes vs the INCOHERENT power sum
+of the two edge arrivals; floors preserved (SP_ARRIVAL_FLOOR, 0.02).
+
+Measured physics (level 1, 3 m sponge):
+- central cross channels (x, y, z) are empty (LOS true), a cube row
+  is solid (nbox 3) - real 3D topology, not a projection;
+- deep shadow: 46 dB, transmission only (0 edge paths); exact
+  x<->y and z-mirror symmetry and source/listener reciprocity;
+- over-the-top: the direct is blocked by the top cubes (nbox 3) but
+  the top edge re-radiates (z = 3.0): 54 dB; two-edge geometry 59 dB;
+- level 2 is NOT a scaled copy: its sub-sponge central channels open
+  the row that was solid in level 1 (nbox 0); over-the-top still
+  gives 2 edge paths at 60 dB.
+Battery: 17 "sp3 ..." checks (counts, channels, symmetry, reciprocity,
+over-top, top-2 distinct, level-2 channel, open control). Selftest
+runtime stays ~3.5 s.
+
+Audit (pi, gemini-4-neon): NO-GO caught a real typo (d2y = p2x - sy)
+and an unsound prune bound (midpoint path is an upper bound, not a
+lower bound) - both fixed (p2y; midpd - edge_len); re-audit GO.
+
+Verification: engine selftest OK (bossbot 3111/4/6/3975 unchanged),
+MZTEST OK, null goldens byte-identical, GL clean, SHMUP_E2E/MAZE_E2E/
+ARCH_WALL PASS.
+========================================================================
+========================================================================
+ADDENDUM #26 - ISO 9613-1 ATMOSPHERIC ABSORPTION (self-driven)
+========================================================================
+Requirement: "the other agent's harness burned $40 of context - for
+now improve the sound physics yourself." No pi/agent calls were used
+in this iteration.
+
+The flat empirical air term (0.015 dB/m LF, (0.015+0.1*bright^2) dB/m
+HF - ~10x too strong, and not atmosphere-dependent) is replaced by a
+real ISO 9613-1 model in engine/space.das:
+sp_air_alpha(f) computes the oxygen + nitrogen relaxation attenuation
+from temperature (Magnus saturation pressure -> molar humidity),
+relative humidity and pressure; the LF band is 300 Hz, the HF band
+uses an effective frequency 1.2..5.2 kHz driven by the clip
+brightness (one-element cache per brightness). Public controls:
+sp_set_atmosphere(t_c, humidity, pressure = 101.325); defaults
+20 C / 50% / 101.325 kPa; cached coefficients (sp_air_lf_k,
+sp_air_last_k) keep the hot paths cheap.
+
+Calibrated values (20 C / 50%): 300 Hz 1.65 dB/km, 3 kHz 18.2 dB/km,
+5 kHz 44.2 dB/km. Humidity physics verified in both directions: at
+300 Hz dry air absorbs LESS (1.61 vs 1.65 dB/km), while at 5 kHz dry
+air absorbs MORE (108 vs 44 dB/km - the nitrogen relaxation shift),
+matching the standard.
+
+Downstream effects: distant sound is no longer artificially muffled;
+the pinna dull test now needs a 40 m rear path (air HF deficit +
+2.5 dB pinna > 3 dB threshold), and the old "hf dies" check still
+passes. All previous rulers/thresholds held unchanged (sp3d,
+cube, fractal, tails, goldens) - only air became physical.
+
+Battery: sp air iso lf / iso hf / bright / dry hf / dry lf (ranges
+in dB/km + humidity dependence), pinna dull at 40 m.
+
+Verification: engine selftest OK (bossbot 3111/4/6/3975 unchanged),
+MZTEST OK, null goldens byte-identical, GL clean, SHMUP_E2E/MAZE_E2E/
+ARCH_WALL PASS.
+========================================================================
+========================================================================
+ADDENDUM #27 - SHORTER SHMUP TEXT, NO REPEATED WAVE BANNER
+========================================================================
+Requirement: "make the shmup text shorter, and the 'WAVE' inscription
+must not appear again at the start of a level."
+
+- The wave banner shows ONCE per game: start_wave only builds a
+  banner for w == 1 ("W1 SPACE=PULSE"). Waves 2+ start silently; the
+  repeated "WAVE n" at every level start is gone. Boss waves keep
+  their (shortened) "BOSS!" announcement, "BOSS ENRAGED" -> "ENRAGED!",
+  wave clear "WAVE n CLEAR  SCORE s" -> "Wn CLEAR s", and the game-over
+  line "KILLS k  WAVE w" -> "KILLS k Ww".
+- Because the shmup simulation pauses while a scan banner plays
+  (shmup_sim: if (scan_on) return), the shorter/removed banners change
+  the pacing. The bossbot golden is therefore re-based:
+  frames=2713 lives=4 grazes=7 score=3300 (was 3111/4/6/3975) - the
+  boss is still beaten with lives to spare (all bossbot asserts pass).
+- Battery: new "wave1 banner / wave2 silent / boss banner" test (with
+  PRNG state saved/restored so it cannot perturb later tests).
+
+Verification: engine selftest OK (bossbot beaten, new baseline), MZTEST
+OK, null goldens byte-identical, GL clean, SHMUP_E2E/MAZE_E2E/
+ARCH_WALL PASS.
+========================================================================
+========================================================================
+ADDENDUM #28 - ORIGINAL TITLE, ONE-OPTION GAME MENU, EMBEDDED MAZE
+========================================================================
+Requirement: "make the start like the original, then show a menu where
+one option at a time is shown as text, with buttons at the top and
+bottom to switch to another option with the cursor. The options switch
+between games; include the maze."
+
+- Boot is unchanged: the original 2022 title scan (TRIANGLE / 1 POLYGON
+  ONLY / LEFT CATCH RIGHT SHOOT / CLICK TO START) still runs first.
+  Clicking it opens the new GameState.menu; the clicked half
+  preselects CATCH (left) or SHOOTER (right), so the original split
+  keeps its meaning.
+- game/menu.das: MENU_COUNT=3, one option per screen (CATCH, SHOOTER,
+  FOREST MAZE) rendered by the same traced pixel-font triangle.
+  UP/DOWN text buttons sit at y=40/710 (click zones y<140 / y>650);
+  the centre starts the shown game. Arrow keys + Enter work too
+  (engine/app edge-detects GLFW_KEY_UP/DOWN/ENTER). No list of all
+  options is ever on screen at once.
+- The maze is embedded, not spawned: game/main.das requires
+  maze/maze_sim.das + maze/maze_render.das; gm_start_maze calls
+  mz_reset(7) and the new mzr_setup() (renderer setup WITHOUT a
+  second I3.init, so the shared GL context is untouched). The maze
+  keeps its own scan stepping (mz_scan_step), acoustics (sp_begin_frame
+  / sp_tick / sp_set_listener via mz_update) and one-triangle pen.
+  GameState.menu=6 and GameState.maze=7 are appended (old ints stay).
+- ESC is now the switcher: in any game it returns to the menu, in the
+  menu/title it quits (edge-detected in engine/app so a held key does
+  not double-fire). gameover click returns to the menu too.
+- Audio: engine/app starts the maze wind when entering GameState.maze
+  (ao_wind_start), runs ao_sfx_frame/ao_wind_frame per maze frame and
+  calls the new ao_wind_stop on exit; null backend never touches the
+  audio device. Voice ao_sync keeps running in every state.
+- Web/single-file packaging now ships the maze dir (mkweb COPY_DIRS,
+  mksingle, webverify writeSources), skips directory entries, and the
+  web title screenshot no longer clicks (a click now opens the menu).
+- Goldens: the shmup shell run needs two clicks (30 title->menu,
+  60 centre->shmup); the final STATE is unchanged. Bossbot baseline
+  after the menu-flow change: frames=2713 lives=4 grazes=7 score=3400
+  (was 3300; the bot still wins with lives to spare).
+
+Verification: engine selftest OK (336 assertions incl. menu
+open/up/down/maze start/catch/shmup), MZTEST OK, shmup golden unchanged
+STATE, maze golden unchanged, GL clean in both menu preselect paths,
+embedded maze GL 300 frames 300 tris, SHMUP_E2E/MAZE_E2E/ARCH_WALL
+PASS, web smoke POLYCHECK 60/60 and web selftest RESULT OK.
+========================================================================
+
+========================================================================
+#29 - MOUSE CAMERA + 2 M GREY FOG
+========================================================================
+Request: "Управление камерой в лабиринте сделай мышкой. ЛКМ вперёд,
+ПКМ назад. Дальность видения сделай 2м с эффектом тумана с серым
+фоном." Applies to the embedded FOREST MAZE and maze/app.das; menu,
+ESC return and other modes unchanged.
+
+Implementation: maze_sim.mz_look(dx) (0.0022 rad/px, wrapped yaw);
+standalone gather_input captures the cursor and maps LMB/RMB to
+fwd +/-1; the embedded engine/app GL loop does the same only while
+GameState.maze is active and toggles GLFW_CURSOR_DISABLED/NORMAL on
+entry/exit. Visual: MZR_VIS 2 m, linear transmittance to a 0.5 grey
+fog color, triangles fully beyond 2 m culled, I3.bg grey for the one
+background clear; returning to the menu restores black.
+
+Verification: both selftests OK (maze adds mouse/fog asserts), goldens
+unchanged, SHMUP_E2E/MAZE_E2E/ARCH_WALL PASS, web selftest 336 + smoke
+60/60 PASS, XTest GL checks on the real window (look/forward/back/ESC
+and cursor capture) and lossless WebP frame grabs showing fogged
+colors against the grey background.
+
+========================================================================
+#30 - LLVMPIPE WEB TITLE SHOT + AUDIBLE MAZE LOCOMOTION
+========================================================================
+Request: "Надо чтоб тесты включая webverify shot_title работали с
+llvmpipe" and "В лабиринте гробовая тишина сейчас, никаких звуков, а
+надо сделать слышными, особенно при трении и ударах." Both apply to
+the embedded FOREST MAZE and maze/app.das.
+
+Web title: the wasm runtime in Node has no GL surface, so the old
+webverify shot_title request for a raster from the null backend is
+impossible by design. tools/web_title_shot.py now renders the title
+through the same generated loop and native GL backend as mkverify's
+desktop shot, under xvfb-run with LIBGL_ALWAYS_SOFTWARE=1 and
+GALLIUM_DRIVER=llvmpipe; webverify shot_title no longer asks the null
+backend for pixels. verify_all stage 8 converts that QOI to lossless
+WebP and still requires pixel equality with the desktop title. The
+wasm selftest and smoke cases remain wasm.
+
+Maze sound: the maze had triggers for water/chime/acoustic echoes but
+no locomotion voices at all. Added synthesized clips in engine/sfx.das:
+"step" 78 dB (below the 100 dB maze-echo threshold), "scrape" 88 dB
+(also below), "thud" 102 dB (can answer from walls). Synthesis is
+layered low body + dark noise and all clips go through the existing
+RMS/limiter/tail/dull/physical-gain path; no effect layer was added.
+maze_sim tracks real movement and wall contact after the axis-separated
+clamp: distance 0.70 m -> footstep, 0.30 m of sliding contact -> scrape,
+and the rising contact edge with impact speed > 0.35 m/s -> thud (0.45 s
+cooldown, no repeated thump while held against a wall). Audio is on
+only in the GL shells (mz_audio), so null goldens and headless
+selftests remain silent and deterministic. engine/audio_out applies
+per-voice trims from sfx_mix_trim: step 0.70, scrape 0.95, thud 1.0;
+the wind bed was raised to 0.35/0.20/0.09 (open/forest/occluded) so it
+is no longer masked.
+
+Verification: MZTEST adds clip/physics/audibility checks (RMS x mix
+trim > -30 dBFS; scrape and thud louder than step) and synthetic
+step/thud/scrape event counts; engine selftest adds the same movement
+voices through the embedded maze path. Real GL llvmpipe runs of both
+shells dispatched step/scrape/thud and the thud's wall echoes (direct
+thud gain up to 0.9; scrapes/steps at their physical gains) with
+POLYCHECK tris == frames.
+
+========================================================================
+#31 - LOUDNESS FOLLOWS THE FORCE CONVERTED INTO SOUND
+========================================================================
+Requirement: "Громкость должна зависеть от той силы, что преобразована
+в неё." A footstep, a scrape and a body-check must not be fixed-volume
+clips: the mechanical work done on the contact must drive the level.
+
+Model (maze/maze_sim.das):
+- shoe strike: foot-down speed = travel speed * 0.35, effective mass
+  3 kg, contact 30 ms -> normal force F = m*v/t; mechanical power F*v;
+  radiated fraction 1e-5.
+- sliding friction: normal force = body mass 70 kg * blocked normal
+  speed / 0.10 s compliant-contact time; friction force = 0.60*N;
+  friction power = mu*N*tangential speed; radiated fraction 2.7e-6.
+- body-check: lost normal kinetic energy 0.5*m*v^2, radiated fraction
+  1.69e-4 over a 0.20 s pulse -> acoustic watts.
+- acoustic watts -> source SPL at 1 m through
+  10*log10(P/1e-12) - 10.83 dB, so the result has the same physical
+  units as the existing source passports.
+
+The wall removes the REQUESTED velocity component pointing into it
+(not penetration depth/dt), so the impact force is frame-rate
+independent and is not underestimated on first touch. Normal and
+sliding speeds are separate, so a straight push makes a thud but no
+friction scrape, while a diagonal slide makes both.
+
+Integration (engine/space.das): sp_event_level(name,pos,source_db)
+computes sp_source_scale = 10^((source_db - nominal_db)/20), the exact
+amplitude ratio for the acoustic-power ratio. The scale travels with
+the direct voice, every echo/diffuse/diffracted arrival and is applied
+in engine/audio_out.das. Static events call sp_event() and keep scale
+1, so all prior clips, goldens and mix balances stay unchanged. The
+100 dB echo threshold uses the force-derived level: a soft impact does
+not echo, a hard one does.
+
+Verification: force selftests assert monotonic level growth for all
+three contacts, soft/hard thud on opposite sides of the echo threshold,
+and a >2x amplitude scale between a 1 m/s and a 2.6 m/s body-check;
+legacy static scale is exactly 1. Real llvmpipe runs show different
+mixer gains for step/scrape/thud and a clean POLYCHECK.
+
+## 2026-12-10 ADDENDUM: portable CMake build
+The build system is now separate from the original VM regression stand.
+`cmake -S . -B build -DCMAKE_BUILD_TYPE=Release` stages a complete runtime
+tree out-of-tree, CTest runs the portable deterministic checks, and CPack
+produces a relocatable archive with top-level onetri/. The SDK may be
+auto-downloaded or supplied as a parameter; all SDK/toolchain/temp/install
+paths are configurable. Xvfb/llvmpipe/Node/browser checks remain available
+only through the explicit ONETRI_ENABLE_VM_TESTS / vm_verify switch.

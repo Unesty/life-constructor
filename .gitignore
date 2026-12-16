@@ -1,0 +1,12 @@
+build/
+build-*/
+.cache/
+sdk/
+verify/
+release/
+__pycache__/
+*.pyc
+imgui.ini
+chat/runs/*.log
+chat/.selftest_tmp/
+chat/.mock_tmp/

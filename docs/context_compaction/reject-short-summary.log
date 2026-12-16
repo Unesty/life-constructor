@@ -1,0 +1,18 @@
+BENCH_OK=true
+BENCH_ERROR=
+BENCH_RESPONSE_BEGIN
+Сжатие контекста завершено.
+BENCH_RESPONSE_END
+BENCH_LOG reminder: chat/reminder.das -> chat/runs/reminder-1.log (exit 0)
+BENCH_LOG meter round 1: context=33636 request=8586 hidden=17 prompt_tokens=4323 completion_tokens=50 elapsed_ms=115287
+BENCH_LOG tool write({"content":"{\n  \"memory\": \"I am Triangle. The user speaks Russian. Keep answers short.\",\n  \"messages\": []\n}","path":"chat/context.json"})
+BENCH_LOG context compaction warning: 17 old messages were hidden from the request view; summary may be incomplete
+BENCH_LOG meter round 2: context=34060 request=9010 hidden=17 prompt_tokens=4439 completion_tokens=17 elapsed_ms=178165
+BENCH_LOG tool read({"path":"chat/context.json"})
+BENCH_LOG meter round 3: context=67415 request=9976 hidden=17 prompt_tokens=4696 completion_tokens=119 elapsed_ms=270090
+BENCH_LOG tool write({"content":"{\n  \"memory\": \"I am Triangle. The user speaks Russian. Keep answers short. Previous attempt to compact context failed due to length constraints; the required summary must be at least 100 characters while preserving exact filenames, markers, numbers, tool errors and pending actions verbatim. The file fix_probe.das was mentioned, and an error 'unknown variable len' was noted in the previous log. The task is incomplete.\",\n  \"messages\": []\n}","path":"chat/context.json"})
+BENCH_LOG context backup: /home/user/.cache/onetri-compact-errors/chat/runs/context-before-compact.json
+BENCH_LOG write: chat/context.json (36321 bytes)
+BENCH_LOG meter round 4: context=35755 request=3366 hidden=0 prompt_tokens=3495 completion_tokens=9 elapsed_ms=315835
+BENCH_LOG_LINES=11
+BENCH_STATS rounds=4 model_calls=4 tool_calls=3 context_chars=35831 prompt_tokens=16953 completion_tokens=195 total_tokens=17148 elapsed_ms=315940

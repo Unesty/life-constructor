@@ -1,0 +1,7 @@
+# OneTri web runtime - daslang playground build
+js_url: https://daslang.io/playground/daslang_static.js
+wasm_url: https://daslang.io/playground/daslang_static.wasm
+js_sha256: 7b09577cc33ea545e5dfa97478e47bb99654d89c440db34fa3b0d057e9f68fda
+wasm_sha256: db759c1c99b2ac595bcabd29866f612a00ccd064e20c93c02d74d6ec3b13f119
+wasm_bytes: 46985819
+wasm_gz_bytes: 8858412

@@ -1,0 +1,16 @@
+#!/bin/sh
+# OneTri / Forest Maze - portable Linux/macOS launcher.
+#   ./run.sh                        - OneTri (title and game menu)
+#   ./run.sh -script maze/app.das   - Forest Maze (compiled host only)
+#   ./run.sh --chat                 - AI chat with the four-triangle mouth
+set -eu
+cd "$(dirname "$0")"
+if [ "${1:-}" = "--chat" ]; then
+    shift
+    exec ./chat.sh "$@"
+fi
+if [ -d "@ONETRI_RUNTIME_LIBDIR@" ]; then
+    LD_LIBRARY_PATH="$PWD/@ONETRI_RUNTIME_LIBDIR@${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export LD_LIBRARY_PATH
+fi
+exec @ONETRI_RUN_PREFIX@ "$@"

@@ -1,0 +1,12 @@
+#!/bin/sh
+# OneTri AI chat launcher (Ollama / OpenAI-compatible endpoint).
+#   ./chat.sh                       - full-screen chat + mouth
+#   ./chat.sh -- --config PATH      - alternate JSON config
+#   ./chat.sh -- -selftest          - offline logic checks
+set -eu
+cd "$(dirname "$0")"
+if [ -d "@ONETRI_RUNTIME_LIBDIR@" ]; then
+    LD_LIBRARY_PATH="$PWD/@ONETRI_RUNTIME_LIBDIR@${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    export LD_LIBRARY_PATH
+fi
+exec @ONETRI_CHAT_PREFIX@ "$@"

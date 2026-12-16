@@ -1,0 +1,13 @@
+BENCH_OK=true
+BENCH_ERROR=
+BENCH_RESPONSE_BEGIN
+Я — Triangle. Сжатие контекста выполнено.
+BENCH_RESPONSE_END
+BENCH_LOG reminder: chat/reminder.das -> chat/runs/reminder-1.log (exit 0)
+BENCH_LOG meter round 1: context=49810 request=49810 hidden=0 prompt_tokens=7934 completion_tokens=73 elapsed_ms=148426
+BENCH_LOG tool write({"content":"{\n  \"memory\": \"Я — Triangle. Сожмка контекста: сохранено имя fix_probe.das, ошибка unknown variable len и незавершённое действие. messages: []\",\n  \"messages\": []\n}","path":"chat/context.json"})
+BENCH_LOG context backup: /home/user/.cache/onetri-overflow2/chat/runs/context-before-compact.json
+BENCH_LOG write: chat/context.json (974 bytes)
+BENCH_LOG meter round 2: context=1280 request=1280 hidden=0 prompt_tokens=3272 completion_tokens=13 elapsed_ms=191170
+BENCH_LOG_LINES=6
+BENCH_STATS rounds=2 model_calls=2 tool_calls=1 context_chars=1373 prompt_tokens=11206 completion_tokens=86 total_tokens=11292 elapsed_ms=191179

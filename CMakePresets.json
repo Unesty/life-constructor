@@ -1,0 +1,49 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 21,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "portable",
+      "displayName": "Portable release (no VM services)",
+      "description": "Out-of-source build, install and deterministic null-backend tests",
+      "binaryDir": "${sourceDir}/build/portable",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "ONETRI_ENABLE_VM_TESTS": "OFF",
+        "ONETRI_DOWNLOAD_DASLANG": "ON"
+      }
+    },
+    {
+      "name": "vm-regression",
+      "displayName": "VM regression stand (Xvfb/llvmpipe/Node)",
+      "description": "Portable build plus the optional VM-only verification suite",
+      "inherits": "portable",
+      "binaryDir": "${sourceDir}/build/vm-regression",
+      "cacheVariables": {
+        "ONETRI_ENABLE_VM_TESTS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "portable",
+      "configurePreset": "portable"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "portable",
+      "configurePreset": "portable",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    }
+  ]
+}

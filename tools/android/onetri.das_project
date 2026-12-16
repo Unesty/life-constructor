@@ -1,0 +1,45 @@
+// OneTri module resolution for the Android build (and any host that wants
+// the bundled tree without the SDK layout): a .das_project resolver that
+// maps the game's require paths onto the assets tree.
+//   glfw/glfw_boost       -> modules/glfw/glfw_boost.das
+//   opengl/<boost files>  -> modules/dasOpenGL/opengl/<name>.das
+//   glsl/glsl_opengl      -> modules/dasOpenGL/glsl/<name>.das
+//   glsl/<other files>    -> modules/dasGlsl/glsl/<name>.das
+//   audio/<boost files>   -> modules/dasAudio/audio/<name>.das
+//   daslib/<files>        -> daslib/<name>.das
+// Everything else (bare native modules) resolves by the default rules.
+options gen2
+require daslib/strings_boost
+
+typedef module_info = tuple<string; string; string> const
+
+[export]
+def module_get(req, from : string) : module_info {
+    let rs <- split_by_chars(req, "/")
+    if (length(rs) != 2) {
+        return ("", "", "")
+    }
+    let cat = rs[0]
+    let name = rs[1]
+    if (cat == "glfw") {
+        return (name, "{get_das_root()}/modules/glfw/{name}.das", "")
+    }
+    if (cat == "opengl") {
+        return (name, "{get_das_root()}/modules/dasOpenGL/opengl/{name}.das", "")
+    }
+    if (cat == "glsl") {
+        // two glsl layers: the shader emitter (dasGlsl) and the opengl
+        // module's own glsl glue (dasOpenGL) - route by name
+        if (name == "glsl_opengl") {
+            return (name, "{get_das_root()}/modules/dasOpenGL/glsl/{name}.das", "")
+        }
+        return (name, "{get_das_root()}/modules/dasGlsl/glsl/{name}.das", "")
+    }
+    if (cat == "audio") {
+        return (name, "{get_das_root()}/modules/dasAudio/audio/{name}.das", "")
+    }
+    if (cat == "daslib") {
+        return (name, "{get_das_root()}/daslib/{name}.das", "")
+    }
+    return ("", "", "")
+}

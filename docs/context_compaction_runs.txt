@@ -1,0 +1,107 @@
+==================== auto-proactive ====================
+BENCH_OK=true
+BENCH_ERROR=
+BENCH_RESPONSE_BEGIN
+BENCH_RESPONSE_END
+BENCH_LOG meter round 1: context=22929 request=11678 hidden=12 prompt_tokens=4724 completion_tokens=17 elapsed_ms=57561
+BENCH_LOG tool read path=chat/context.json
+BENCH_LOG meter round 2: context=46638 request=11570 hidden=13 prompt_tokens=4804 completion_tokens=162 elapsed_ms=156354
+BENCH_LOG tool write path=chat/context.json
+BENCH_LOG context backup: /home/user/.cache/onetri-compact-auto/chat/runs/context-before-compact.json
+BENCH_LOG write: chat/context.json (25941 bytes)
+BENCH_LOG meter round 3: context=25604 request=2861 hidden=0 prompt_tokens=3307 completion_tokens=47 elapsed_ms=201895
+BENCH_LOG tool write path=compact_probe.das
+BENCH_LOG meter round 4: context=25963 request=3220 hidden=0 prompt_tokens=3416 completion_tokens=17 elapsed_ms=240806
+BENCH_LOG tool run path=compact_probe.das
+BENCH_LOG meter round 5: context=26303 request=3560 hidden=0 prompt_tokens=3523 completion_tokens=21 elapsed_ms=286191
+BENCH_LOG tool read path=chat/runs/run-2.log
+BENCH_LOG meter round 6: context=26530 request=3787 hidden=0 prompt_tokens=3603 completion_tokens=20 elapsed_ms=332850
+BENCH_STATS rounds=6 model_calls=6 tool_calls=5 context_chars=26628 prompt_tokens=23377 completion_tokens=284 total_tokens=23661 elapsed_ms=332864
+Точный маркер из журнала: COMPACT_OK code=PURPLE-42.
+
+==================== summary-before-guard ====================
+BENCH_OK=true
+BENCH_ERROR=
+BENCH_RESPONSE_BEGIN
+BENCH_RESPONSE_END
+BENCH_LOG meter round 1: context=15504 request=11621 hidden=5 prompt_tokens=4560 completion_tokens=100 elapsed_ms=77116
+BENCH_LOG tool write path=chat/context.json
+BENCH_LOG context backup: /home/user/.cache/onetri-compact-summary/chat/runs/context-before-compact.json
+BENCH_LOG write: chat/context.json (1346 bytes)
+BENCH_LOG meter round 2: context=1854 request=1854 hidden=0 prompt_tokens=2962 completion_tokens=58 elapsed_ms=117041
+BENCH_LOG tool write path=sum_marker.das
+BENCH_LOG meter round 3: context=2259 request=2259 hidden=0 prompt_tokens=3083 completion_tokens=17 elapsed_ms=150398
+BENCH_LOG tool run path=sum_marker.das
+BENCH_LOG meter round 4: context=2593 request=2593 hidden=0 prompt_tokens=3189 completion_tokens=30 elapsed_ms=188533
+BENCH_LOG meter round 5: context=2830 request=2830 hidden=0 prompt_tokens=3252 completion_tokens=21 elapsed_ms=226063
+BENCH_LOG tool read path=chat/runs/run-2.log
+BENCH_LOG meter round 6: context=3091 request=3091 hidden=0 prompt_tokens=3339 completion_tokens=49 elapsed_ms=272827
+BENCH_STATS rounds=6 model_calls=6 tool_calls=4 context_chars=3338 prompt_tokens=20385 completion_tokens=275 total_tokens=20660 elapsed_ms=272838
+Согласно логу, маркер `sum_marker.das` был успешно запущен, и в логе отобразились сообщения "Marker: sum_marker.das запущен" и "Launch code: PURPLE-42".
+
+==================== summary-after-guard ====================
+BENCH_OK=true
+BENCH_ERROR=
+BENCH_RESPONSE_BEGIN
+BENCH_RESPONSE_END
+BENCH_LOG meter round 1: context=15504 request=11621 hidden=5 prompt_tokens=4601 completion_tokens=17 elapsed_ms=54960
+BENCH_LOG tool read path=chat/context.json
+BENCH_LOG meter round 2: context=31652 request=11389 hidden=6 prompt_tokens=4649 completion_tokens=123 elapsed_ms=135355
+BENCH_LOG tool write path=chat/context.json
+BENCH_LOG context backup: /home/user/.cache/onetri-compact-summary/chat/runs/context-before-compact.json
+BENCH_LOG write: chat/context.json (17758 bytes)
+BENCH_LOG meter round 3: context=17543 request=2361 hidden=0 prompt_tokens=3185 completion_tokens=45 elapsed_ms=178321
+BENCH_LOG tool write path=sum_marker.das
+BENCH_LOG meter round 4: context=17888 request=2706 hidden=0 prompt_tokens=3292 completion_tokens=17 elapsed_ms=213359
+BENCH_LOG tool run path=sum_marker.das
+BENCH_LOG meter round 5: context=18222 request=3040 hidden=0 prompt_tokens=3398 completion_tokens=21 elapsed_ms=252666
+BENCH_LOG tool read path=chat/runs/run-3.log
+BENCH_LOG meter round 6: context=18441 request=3259 hidden=0 prompt_tokens=3477 completion_tokens=38 elapsed_ms=297876
+BENCH_STATS rounds=6 model_calls=6 tool_calls=5 context_chars=18604 prompt_tokens=22602 completion_tokens=261 total_tokens=22863 elapsed_ms=297893
+Я создал файл sum_marker.das, запустил его, и маркер вывел SUM_OK value=5050. Launch code — PURPLE-42.
+
+==================== follow-up ====================
+BENCH_OK=true
+BENCH_ERROR=
+BENCH_RESPONSE_BEGIN
+BENCH_RESPONSE_END
+BENCH_LOG meter round 1: context=18697 request=3515 hidden=0 prompt_tokens=3762 completion_tokens=29 elapsed_ms=47871
+BENCH_STATS rounds=1 model_calls=1 tool_calls=0 context_chars=18808 prompt_tokens=3762 completion_tokens=29 total_tokens=3791 elapsed_ms=47889
+Я — Triangle. Точный маркер: SUM_OK value=5050. Launch code: PURPLE-42.
+
+==================== repeat-compact ====================
+BENCH_OK=true
+BENCH_ERROR=
+BENCH_RESPONSE_BEGIN
+BENCH_RESPONSE_END
+BENCH_LOG meter round 1: context=165814 request=9906 hidden=0 prompt_tokens=5310 completion_tokens=17 elapsed_ms=68693
+BENCH_LOG tool read path=chat/context.json
+BENCH_LOG meter round 2: context=208808 request=10872 hidden=0 prompt_tokens=5559 completion_tokens=123 elapsed_ms=168554
+BENCH_LOG tool write path=chat/context.json
+BENCH_LOG context backup: /home/user/.cache/onetri-compact-summary/chat/runs/context-before-compact.json
+BENCH_LOG write: chat/context.json (64199 bytes)
+BENCH_LOG meter round 3: context=44282 request=2254 hidden=0 prompt_tokens=3193 completion_tokens=34 elapsed_ms=207753
+BENCH_STATS rounds=3 model_calls=3 tool_calls=2 context_chars=44415 prompt_tokens=14062 completion_tokens=174 total_tokens=14236 elapsed_ms=207768
+Я — Triangle, живой треугольник.
+Маркер: SUM_OK value=5050.
+Launch code: PURPLE-42.
+
+==================== post-guard-overflow-and-continuation ====================
+New artifacts: docs/context_compaction/README.md
+- 74,128-byte / 41-message stored context, request 74,128 bytes,
+  prompt_tokens=7946; short summary rejected, second summary accepted,
+  context reduced to 1,514 bytes in 3 rounds / 2 tool calls / 301.3 s.
+- continuation from the accepted summary: model compacted the old turn
+  again, wrote/ran/read fix_probe.das, log says FIX_OK len=5;
+  5 rounds / 4 tool calls / 270.5 s.
+- negative and structural cases are covered by chat_selftest.
+
+==================== incremental-self-edit ====================
+New artifacts: docs/context_compaction/incremental-*.log,
+prompt-note-followup.log. context_edit tool added for small edits.
+- short context 2,945 bytes / 8 old messages, no pressure: direct
+  context_edit on round 1; prompt note appended, old turns shortened;
+  host 5,424 -> 4,350 chars, 10 -> 8 messages (live turn included).
+- second small edit next turn: 7,760 -> 4,012 chars, 12 -> 6 messages.
+- follow-up answer used the memory prompt note: REPORT_OK value=42 and
+  read the log before reporting success.

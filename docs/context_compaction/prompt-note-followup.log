@@ -1,0 +1,9 @@
+BENCH_OK=true
+BENCH_ERROR=
+BENCH_RESPONSE_BEGIN
+marker для report.txt — REPORT_OK value=42. Перед отчётом об успехе нужно прочитать журнал.
+BENCH_RESPONSE_END
+BENCH_LOG reminder: chat/reminder.das -> chat/runs/reminder-3.log (exit 0)
+BENCH_LOG meter round 1: context=4786 request=4786 hidden=0 prompt_tokens=3964 completion_tokens=27 elapsed_ms=69154
+BENCH_LOG_LINES=2
+BENCH_STATS rounds=1 model_calls=1 tool_calls=0 context_chars=4947 prompt_tokens=3964 completion_tokens=27 total_tokens=3991 elapsed_ms=69168
