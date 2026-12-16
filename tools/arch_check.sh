@@ -40,8 +40,9 @@ head -c 4 "$BIN" | grep -q $'\x7fELF' || fail "$BIN is not an ELF executable"
 
 # --- 2) scripts are loaded by the compiled ENGINE HOST executable:
 #        the shipped launcher is bin/onetri (the host, PLAN ADDENDUM #8),
-#        which loads the plain-text entry scripts at runtime; the stock
-#        daslang launcher stays only as the dev runner
+#        which loads the plain-text entry scripts at runtime; the package's
+#        bin/daslang is a sandboxed host compatibility alias, while the
+#        stock SDK launcher remains a development-only tool in sdk/
 grep -q 'exec ./bin/onetri' tools/mklinux.py || fail "the launcher does not exec the engine host (bin/onetri)"
 grep -q 'engine/app.das' tools/mklinux.py || fail "the launcher entry is not a plain .das script"
 [ -x "$HOST" ] || { ONETRI_WORKSPACE="$WS" ONETRI_SDK_DIR="$SDK" ONETRI_HOST_OUTPUT="$HOST" bash tools/mkhost.sh >/dev/null 2>&1 || fail "engine host build failed"; }
@@ -89,7 +90,7 @@ if unzip -l "$ZIP" | grep "\.cpp" | grep -vE "onetri/tools/(android|host)/" | gr
 fi
 if unzip -l "$ZIP" | grep -qE "$PKG_PREFIX/(engine|game|maze)/.*\.das_module"; then fail "the zip ships compiled project scripts"; fi
 unzip -l "$ZIP" | grep -q "$PKG_PREFIX/bin/onetri" || fail "the zip does not ship the engine host (bin/onetri)"
-unzip -l "$ZIP" | grep -q "$PKG_PREFIX/bin/daslang" || fail "the zip does not ship the dev launcher"
+unzip -l "$ZIP" | grep -q "$PKG_PREFIX/bin/daslang" || fail "the zip does not ship the sandboxed compatibility launcher"
 unzip -l "$ZIP" | grep -q "$PKG_PREFIX/game/main.das" || fail "the zip does not ship plain-text game scripts"
 unzip -l "$ZIP" | grep -q "$PKG_PREFIX/engine/app.das" || fail "the zip does not ship plain-text engine scripts"
 unzip -p "$ZIP" "$PKG_PREFIX/run.sh" | grep -q 'exec ./bin/onetri' || fail "the shipped launcher does not exec the engine host"

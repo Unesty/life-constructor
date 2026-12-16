@@ -52,6 +52,8 @@ cd "$(dirname "$0")"
 export LD_LIBRARY_PATH="$PWD/lib"
 fail() { echo "LINUX CHECK FAILED: $1"; exit 1; }
 
+cmp -s ./bin/onetri ./bin/daslang || fail "bin/daslang is not the sandboxed host alias"
+
 OUT=$(./bin/onetri -- -selftest 2>&1) || fail "engine selftest crashed"
 echo "$OUT" | grep -q "SELFTEST RESULT OK" || { echo "$OUT" | tail -5; fail "engine selftest"; }
 
@@ -137,9 +139,12 @@ def resolve_runtime(args):
 
 def runtime_rows(runtime):
     rows = []
+    # bin/daslang is a sandboxed compatibility alias of the host, not the
+    # unrestricted stock SDK launcher.  This keeps developer/assistant
+    # script-first invocations on the same path-based sandbox as bin/onetri.
     wanted = [
         ("onetri/bin/onetri", runtime["host"]),
-        ("onetri/bin/daslang", runtime["bin"]),
+        ("onetri/bin/daslang", runtime["host"]),
     ] + [("onetri/lib/" + name, path) for name, path in runtime["libs"].items()]
     for zrel, src in wanted:
         if not os.path.isfile(src):
@@ -203,7 +208,7 @@ def main(argv=None):
             for rel, _d, _s in rows:
                 z.write(os.path.join(source_root, rel), "onetri/" + rel)
             z.write(manifest_p, "onetri/MANIFEST.txt")
-            z.write(runtime["bin"], "onetri/bin/daslang")
+            z.write(runtime["host"], "onetri/bin/daslang")
             z.write(runtime["host"], "onetri/bin/onetri")
             for name, path in runtime["libs"].items():
                 z.write(path, "onetri/lib/" + name)

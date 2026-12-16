@@ -106,11 +106,19 @@ if [ "${ONETRI_RESTORE_CONTENT:-1}" = "1" ]; then
         cp -r "$B/daslib/." "$SDK/daslib/"
     fi
     mkdir -p "$SDK/modules"
-    for mod in dasAudio dasClipboard dasGlfw dasGlsl dasOpenGL dasStbImage dasHV dasImgui dasLiveHost dasOPENAI; do
+    for mod in dasAudio dasClipboard dasGlfw dasGlsl dasOpenGL dasStbImage dasHV dasLiveHost dasOPENAI; do
         if [ -d "$B/modules/$mod" ]; then
             cp -r "$B/modules/$mod" "$SDK/modules/"
         fi
     done
+    # Older sessions restored dasImgui; remove it so the SDK tree matches
+    # the ImGui-free runtime closure.  The optional OpenGL renderer
+    # backend is ImGui-only too, so drop it and its descriptor entry.
+    rm -rf "$SDK/modules/dasImgui"
+    rm -f "$SDK/modules/dasOpenGL/opengl/opengl_imgui_driver.das"
+    if [ -f "$SDK/modules/dasOpenGL/.das_module" ]; then
+        sed -i '/opengl_imgui_driver/d' "$SDK/modules/dasOpenGL/.das_module"
+    fi
 fi
 
 # 3b. JIT runtime (PLAN ADDENDUM #7: the executable runs scripts through

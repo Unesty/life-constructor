@@ -364,8 +364,8 @@ persisted; tools/mksdk.sh restores them at session start):
   lib/liblibDaScriptDyn_runtime.so  23.5 MB
   lib/daslang.so                     5.0 MB
   lib/libglfw.so.3.5                 0.4 MB
-  modules/dasGlfw dasOpenGL dasAudio dasStbImage dasImgui dasGlsl
-          dasClipboard   (.das sources + prebuilt *.shared_module)
+  modules/dasGlfw dasOpenGL dasAudio dasStbImage dasGlsl dasClipboard
+          (.das sources + prebuilt *.shared_module)
   daslib/  (pure-das standard library),  skills/daslang (reference)
 
 ------------------------------------------------------------------------
@@ -422,10 +422,10 @@ DASLANG RUNTIME FACTS (v0.6.5 bundle)
       require audio/audio_wav          (PCM wav decode)
       require daslib/safe_addr  daslib/rtti  daslib/defer  ...
   Removing module directories silently breaks unrelated requires:
-  dasOpenGL -> glsl (dasGlsl) -> daslib/ast; dasImgui/imguiApp ->
-  dasClipboard. Keep the sdk/modules set exactly as installed.
-- GLFW loads imguiApp.shared_module; requires system libOpenGL.so.0 and
-  libGLU.so.1 (installed by mksdk.sh).
+  dasOpenGL -> glsl (dasGlsl) -> daslib/ast. Keep the sdk/modules set
+  exactly as installed by tools/mksdk.sh.
+- GLFW/OpenGL require system libOpenGL.so.0 and libGLU.so.1 (installed
+  by mksdk.sh).
 
 ------------------------------------------------------------------------
 ENGINE STRUCTURE DECISIONS (from references/01_hello_triangle.das)

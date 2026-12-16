@@ -498,8 +498,9 @@ APPENDIX B - ENVIRONMENT FACTS (verified 2026-09-12)
            [export]
            def main() { print("hello, world\n") }
            run: daslang hello.das
-  modules in SDK: dasGlfw, dasOpenGL, dasAudio, dasStbImage, dasImgui,
-           dasVulkan, dasMetal, dasGlsl, dasSpirv, ...
+  modules staged by OneTri: dasGlfw, dasOpenGL, dasAudio, dasStbImage,
+           dasGlsl, dasClipboard, dasHV, dasLiveHost, dasOPENAI, dasLLVM.
+           The project uses no ImGui module.
   web:     SDK wasm_build workflow (Emscripten); the online playground
            already runs daslang in the browser.
   package manager: utils/daspkg (installs/builds native modules).

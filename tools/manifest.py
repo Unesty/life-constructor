@@ -61,7 +61,9 @@ def runtime_rows(root=None, runtime_root=None):
     import mklinux
     wanted = [
         ("onetri/bin/onetri", os.path.join(runtime_root, "bin", "onetri")),
-        ("onetri/bin/daslang", os.path.join(runtime_root, "bin", "daslang")),
+        # The shipped bin/daslang is the sandboxed host alias, not the
+        # unrestricted SDK launcher.
+        ("onetri/bin/daslang", os.path.join(runtime_root, "bin", "onetri")),
     ] + [("onetri/lib/" + f, os.path.join(runtime_root, "lib", f))
          for f in mklinux.RUNLIBS]
     missing = [src for _zrel, src in wanted if not os.path.isfile(src)]

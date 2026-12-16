@@ -47,6 +47,34 @@ foreach(_line IN LISTS _lines)
     math(EXPR _count "${_count} + 1")
 endforeach()
 
+# The package is an allowlist, not a copy of the SDK.  Only native module
+# directories used by the trusted/sandbox profiles may be present, and no
+# runtime caches or model/test artefacts may leak into the archive.
+set(_allowed_modules
+    dasAudio dasGlfw dasGlsl dasOpenGL dasStbImage dasHV dasOPENAI)
+file(GLOB _module_entries LIST_DIRECTORIES true "${_root}/modules/*")
+foreach(_entry IN LISTS _module_entries)
+    if(IS_DIRECTORY "${_entry}")
+        get_filename_component(_name "${_entry}" NAME)
+        list(FIND _allowed_modules "${_name}" _allowed_at)
+        if(_allowed_at LESS 0)
+            message(FATAL_ERROR "Package contains non-allowlisted module: ${_name}")
+        endif()
+    endif()
+endforeach()
+file(GLOB_RECURSE _forbidden_files
+    "${_root}/*imgui*" "${_root}/*ImGui*"
+    "${_root}/*.dascache" "${_root}/*.das_module.manifest"
+    "${_root}/.cache/*"
+    "${_root}/chat/escape.das"
+    "${_root}/chat/tests/assistant_probe_tmp.das"
+    "${_root}/scripts/chat_selftest_tmp/*"
+    "${_root}/scripts/sandbox_check_tmp/*"
+    "${_root}/games/sandbox_check_tmp/*")
+if(_forbidden_files)
+    message(FATAL_ERROR "Package contains forbidden files: ${_forbidden_files}")
+endif()
+
 file(CHMOD "${_root}/check.sh" "${_root}/run.sh" "${_root}/chat.sh"
     PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
                 GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
@@ -57,6 +85,25 @@ foreach(_exe bin/onetri bin/daslang)
                         GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
     endif()
 endforeach()
+# A host package must not carry the unrestricted stock SDK launcher under
+# the conventional bin/daslang name.  It is a copy of the sandboxed host, so
+# assistant/developer invocations cannot bypass the path-based policy.
+if(EXISTS "${_root}/bin/onetri" OR EXISTS "${_root}/bin/onetri.exe")
+    set(_host_bin "${_root}/bin/onetri")
+    set(_compat_bin "${_root}/bin/daslang")
+    if(EXISTS "${_root}/bin/onetri.exe")
+        set(_host_bin "${_root}/bin/onetri.exe")
+        set(_compat_bin "${_root}/bin/daslang.exe")
+    endif()
+    if(NOT EXISTS "${_compat_bin}")
+        message(FATAL_ERROR "Package has no sandboxed bin/daslang compatibility launcher")
+    endif()
+    file(SHA256 "${_host_bin}" _host_digest)
+    file(SHA256 "${_compat_bin}" _compat_digest)
+    if(NOT _host_digest STREQUAL _compat_digest)
+        message(FATAL_ERROR "Package bin/daslang is not the sandboxed host alias")
+    endif()
+endif()
 if(WIN32)
     # The shell launcher is a Unix convenience; run the same four checks
     # through the packaged CMake script on Windows.
@@ -103,6 +150,14 @@ else()
         message(FATAL_ERROR "Packaged check.sh did not report success\n${_text}")
     endif()
 endif()
+
+# Re-run the adversarial runtime checks against the relocated package, not
+# only against the build-tree stage.  This proves that the archive itself
+# carries the same sandbox boundary.
+set(CHECK_STAGE "${_root}")
+set(CHECK_HOST "${_root}/bin/onetri${CMAKE_EXECUTABLE_SUFFIX}")
+include("${_root}/cmake/SandboxCheck.cmake")
+
 message(STATUS "Package: ${_package}")
 message(STATUS "Size:    ${_package_size} bytes")
 message(STATUS "SHA256:  ${_package_hash}")

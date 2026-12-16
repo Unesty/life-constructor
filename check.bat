@@ -8,8 +8,7 @@ rem ------------------------------------------------------------------
 cd /d %~dp0
 if not exist "bin\daslang.exe" (
     echo [check.bat] bin\daslang.exe is missing.
-    echo Copy it from the official daslang Windows bundle.
-    echo See README.md, "Packaging for Windows".
+    echo Restore the complete OneTri package (it is the sandboxed host alias).
     exit /b 1
 )
 if not exist "engine\app.das" (

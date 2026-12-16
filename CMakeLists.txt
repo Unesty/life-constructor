@@ -50,9 +50,14 @@ set(ONETRI_RUNTIME_BINDIR "bin" CACHE STRING
     "Runtime executable directory inside the stage/install tree")
 set(ONETRI_RUNTIME_LIBDIR "lib" CACHE STRING
     "Runtime shared-library directory inside the stage/install tree")
+# Build-time module allowlist.  Only the native modules used by the trusted
+# engine/chat profiles are staged; the sandbox profiles get a strict subset.
+# This is deliberately not the whole SDK: a cached older build or a future
+# SDK cannot make LLVM, live-host, clipboard or ImGui part of the package.
 set(ONETRI_DASLANG_MODULES
-    "dasAudio;dasClipboard;dasGlfw;dasGlsl;dasLLVM;dasOpenGL;dasStbImage;dasHV;dasImgui;dasLiveHost;dasOPENAI"
-    CACHE STRING "Native module directories copied from the content tree")
+    "dasAudio;dasGlfw;dasGlsl;dasOpenGL;dasStbImage;dasHV;dasOPENAI"
+    CACHE STRING "Native module directories copied from the content tree (allowlist)" FORCE)
+list(REMOVE_ITEM ONETRI_DASLANG_MODULES "dasImgui")
 
 if(ONETRI_RUNTIME_BINDIR STREQUAL "" OR ONETRI_RUNTIME_LIBDIR STREQUAL "")
     message(FATAL_ERROR "ONETRI_RUNTIME_BINDIR and ONETRI_RUNTIME_LIBDIR must not be empty")
@@ -247,7 +252,7 @@ endif()
 # ---------------------------------------------------------------------------
 # Stage the complete runnable tree in the build directory
 # ---------------------------------------------------------------------------
-set(_stage_source_dirs engine game maze chat models references sounds tools)
+set(_stage_source_dirs engine game games scripts maze chat models references sounds tools)
 set(_stage_source_files README.md NOTES.txt PLAN.txt run.bat check.bat
                        CMakeLists.txt CMakePresets.json)
 set(_stage_modules "")
@@ -389,6 +394,18 @@ if(ONETRI_BUILD_TESTS)
     onetri_add_portable_check(chat_selftest
         COMMAND ${_chat} -- -selftest
         EXPECT "CHAT SELFTEST RESULT OK")
+    if(ONETRI_BUILD_HOST)
+        set(_sandbox_check "${CMAKE_BINARY_DIR}/checks/sandbox_isolation.cmake")
+        file(WRITE "${_sandbox_check}"
+            "set(CHECK_STAGE [=[${ONETRI_STAGE_DIR}]=])\n"
+            "set(CHECK_HOST [=[${ONETRI_STAGE_DIR}/${ONETRI_RUNTIME_BINDIR}/onetri${CMAKE_EXECUTABLE_SUFFIX}]=])\n"
+            "include([=[${CMAKE_CURRENT_SOURCE_DIR}/cmake/SandboxCheck.cmake]=])\n")
+        add_test(NAME sandbox_isolation
+            COMMAND "${CMAKE_COMMAND}" -P "${_sandbox_check}")
+        set_tests_properties(sandbox_isolation PROPERTIES
+            LABELS "portable;sandbox"
+            TIMEOUT 300)
+    endif()
 
     if(ONETRI_ENABLE_VM_TESTS)
         find_program(ONETRI_XVFB_RUN xvfb-run)

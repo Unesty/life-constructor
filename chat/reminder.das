@@ -1,7 +1,7 @@
 options gen2
-// Editable per-turn reminder. The host runs this file before every model
-// request and puts its stdout into the system prompt. The model may edit
-// this file with the `write` tool; changes apply on the next turn.
+// Legacy reminder location.  It is kept so old configurations keep working,
+// but chat/ is a protected source tree: the model's write tool cannot modify
+// this file.  New configurations use scripts/reminder.das instead.
 [export]
 def main {
     print("Use move(code) only for movement/emotion, not for file/identity tasks. ")

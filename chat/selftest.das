@@ -207,12 +207,69 @@ def private chat_test_tools(tmp : string) {
     env.config.undo_path = "{tmp}/undo_record.json"
     env.config.test_path = "chat/tests/fixture_ok.das"
     env.config.run_timeout_seconds = 30
+    // The write/run boundary is an allowlist, not a prompt convention.
+    chat_check(tool_write_allowed(env, "scripts/example.das"),
+               "model scripts are writable")
+    chat_check(tool_write_allowed(env, "games/example.das"),
+               "model engine games are writable")
+    chat_check(tool_write_allowed(env, env.config.context_path),
+               "configured context remains writable")
+    chat_check(tool_write_allowed(env, env.config.reminder_path),
+               "configured reminder in scripts/ remains writable")
+    chat_check(!tool_write_allowed(env, "chat/reminder.das"),
+               "legacy chat reminder source is read-only")
+    chat_check(!tool_write_allowed(env, "scripts/../chat/reminder.das"),
+               "write allowlist rejects parent traversal")
+    chat_check(!tool_write_allowed(env, "chat/agent.das"),
+               "chat sources are read-only")
+    chat_check(!tool_write_allowed(env, "engine/api.das"),
+               "engine sources are read-only")
+    chat_check(!tool_write_allowed(env, "maze/app.das"),
+               "maze sources are read-only")
+    chat_check(!tool_write_allowed(env, "game/main.das"),
+               "baseline game sources are read-only")
+    chat_check(!tool_write_allowed(env, "tools/host/onetri_host.cpp"),
+               "tool sources are read-only")
+    chat_check(!tool_write_allowed(env, "CMakeLists.txt") &&
+               !tool_write_allowed(env, "cmake/RunCheck.cmake"),
+               "CMake files are read-only")
+    chat_check(!tool_write_allowed(env, "run.sh") &&
+               !tool_write_allowed(env, "README.md"),
+               "root project files are read-only")
+    chat_check(tool_execution_profile(env, "scripts/example.das", "run") == "run",
+               "ordinary scripts use the strict run sandbox")
+    chat_check(tool_execution_profile(env, "games/example.das", "run") == "engine",
+               "engine games use the engine sandbox")
+    chat_check(tool_execution_profile(env, "chat/tests/fixture_ok.das", "run") == "trusted",
+               "only the immutable configured test uses a trusted profile")
     // write tool, including the validated context path
     var call = ToolCall(id = "w1", _type = "function")
     call._function.name = "write"
     call._function.arguments = "\{\"path\":\"{tmp}/hello.txt\",\"content\":\"hello chat\"\}"
     var out = tool_execute(env, call)
     chat_check(out.ok && fexist(path_join(".", "{tmp}/hello.txt")), "write tool")
+    // Protected project sources cannot be created or overwritten even
+    // though the model may write scripts/ and games/.
+    call._function.arguments = sprint_json(WriteProbe(
+        path = "engine/model_escape.das", content = "[export]\ndef main \{\n\}\n"), false)
+    out = tool_execute(env, call)
+    chat_check(!out.ok && !fexist("engine/model_escape.das"),
+               "write tool rejects engine source")
+    call._function.arguments = sprint_json(WriteProbe(
+        path = "chat/model_escape.das", content = "escape"), false)
+    out = tool_execute(env, call)
+    chat_check(!out.ok && !fexist("chat/model_escape.das"),
+               "write tool rejects chat source")
+    let protected_reminder = fread("chat/reminder.das")
+    call._function.arguments = sprint_json(WriteProbe(
+        path = "chat/reminder.das", content = "escape"), false)
+    out = tool_execute(env, call)
+    chat_check(!out.ok && fread("chat/reminder.das") == protected_reminder,
+               "write tool rejects the legacy chat reminder")
+    call._function.arguments = sprint_json(WriteProbe(
+        path = "CMakeLists.txt", content = "escape"), false)
+    out = tool_execute(env, call)
+    chat_check(!out.ok, "write tool rejects CMake")
     // A local-model malformed call may put {path, content} inside content
     // and omit the top-level path.  Recover it without bypassing path safety.
     let wrapped_write = sprint_json(WriteProbe(
@@ -735,6 +792,14 @@ def private chat_test_tools(tmp : string) {
     out = tool_execute(env, call)
     chat_check(!out.ok && find(out.content, "move program failed") >= 0,
                "move compile error returned to model")
+    // Closing the wrapper's main and injecting a top-level require must
+    // still hit the host's module allowlist; move is not an escape hatch.
+    call._function.arguments = sprint_json(MoveCodeArgs(
+        code = "\}\nrequire daslib/fio\n[export]\ndef main \{\n"), false)
+    out = tool_execute(env, call)
+    chat_check(!out.ok && find(out.content, "move program failed") >= 0 &&
+               find(out.content, "fio") >= 0,
+               "move top-level require stays sandboxed")
     call._function.arguments = sprint_json(MoveCodeArgs(
         code = "for (i in range(4)) \{ triangle(0.02, 0.5, 0.5, 0.2, 0.0, 1.0, 0.1, 0.2) \}"), false)
     out = tool_execute(env, call)
@@ -855,7 +920,7 @@ struct private ToolReadProbe {
 def chat_selftest : int {
     chat_st_failures = 0
     print("CHAT SELFTEST BEGIN\n")
-    let tmp = "chat/.selftest_tmp"
+    let tmp = "scripts/chat_selftest_tmp"
     chat_cleanup(tmp)
     mkdir_rec(tmp)
     chat_test_models()

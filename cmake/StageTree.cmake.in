@@ -31,6 +31,12 @@ foreach(dir IN LISTS SOURCE_DIRS)
     endif()
 endforeach()
 file(MAKE_DIRECTORY "${STAGE}/chat/runs")
+# Runtime/test artifacts are not package inputs.  They can be produced by a
+# previous run of the staged app or CTest in this same build tree.
+file(REMOVE_RECURSE "${STAGE}/.cache"
+                    "${STAGE}/scripts/chat_selftest_tmp"
+                    "${STAGE}/scripts/sandbox_check_tmp"
+                    "${STAGE}/games/sandbox_check_tmp")
 foreach(file IN LISTS SOURCE_FILES)
     if(EXISTS "${SOURCE}/${file}")
         file(COPY "${SOURCE}/${file}" DESTINATION "${STAGE}")
@@ -53,6 +59,26 @@ foreach(entry IN LISTS CONTENT_ENTRIES)
         file(COPY "${CONTENT}/${entry}" DESTINATION "${STAGE}")
     endif()
 endforeach()
+
+# The runtime is ImGui-free.  Do not ship the optional ImGui renderer
+# backend that lives in the SDK's dasOpenGL module, its descriptor entry,
+# or skill notes for a module that is not part of this package.
+file(REMOVE "${STAGE}/modules/dasOpenGL/opengl/opengl_imgui_driver.das")
+set(_opengl_module_descriptor "${STAGE}/modules/dasOpenGL/.das_module")
+if(EXISTS "${_opengl_module_descriptor}")
+    file(STRINGS "${_opengl_module_descriptor}" _opengl_module_lines)
+    set(_opengl_module_text "")
+    foreach(_line IN LISTS _opengl_module_lines)
+        if(NOT _line MATCHES "opengl_imgui_driver")
+            string(APPEND _opengl_module_text "${_line}\n")
+        endif()
+    endforeach()
+    file(WRITE "${_opengl_module_descriptor}" "${_opengl_module_text}")
+endif()
+file(GLOB _imgui_skills "${STAGE}/skills/imgui_*.md")
+if(_imgui_skills)
+    file(REMOVE ${_imgui_skills})
+endif()
 
 # Runtime-generated module caches contain absolute paths from the machine
 # that produced them.  They are never portable; the runtime regenerates them.
@@ -82,7 +108,21 @@ if(STAGE_RUNTIME)
     endif()
 endif()
 
-if(NOT BUILD_HOST)
+if(BUILD_HOST)
+    # bin/daslang is a compatibility alias of the compiled host, not the
+    # stock SDK launcher.  Consequently every conventional entry point used
+    # by a developer/assistant (`bin/daslang script.das`) goes through the
+    # same path-based sandbox as `bin/onetri -script script.das`; the SDK
+    # launcher's unrestricted module set is not shipped in host packages.
+    set(_host_exe "${STAGE}/${BINDIR}/onetri${CMAKE_EXECUTABLE_SUFFIX}")
+    if(NOT EXISTS "${_host_exe}")
+        message(FATAL_ERROR "Compiled host is missing: ${_host_exe}")
+    endif()
+    file(COPY_FILE "${_host_exe}" "${STAGE}/${BINDIR}/daslang${CMAKE_EXECUTABLE_SUFFIX}")
+    file(CHMOD "${STAGE}/${BINDIR}/daslang${CMAKE_EXECUTABLE_SUFFIX}"
+        PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE
+                    GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+else()
     file(REMOVE "${STAGE}/${BINDIR}/onetri" "${STAGE}/${BINDIR}/onetri.exe")
 endif()
 # Never leave a host binary from an older RUNTIME_OUTPUT_DIRECTORY setting

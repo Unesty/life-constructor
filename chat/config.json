@@ -9,7 +9,7 @@
   "timeout_seconds": 300,
   "workspace_root": ".",
   "context_path": "chat/context.json",
-  "reminder_path": "chat/reminder.das",
+  "reminder_path": "scripts/reminder.das",
   "runs_dir": "chat/runs",
   "move_state_path": "chat/move_state.json",
   "tts_enabled": true,

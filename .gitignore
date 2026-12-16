@@ -6,7 +6,9 @@ verify/
 release/
 __pycache__/
 *.pyc
-imgui.ini
 chat/runs/*.log
 chat/.selftest_tmp/
 chat/.mock_tmp/
+scripts/chat_selftest_tmp/
+scripts/sandbox_check_tmp/
+games/sandbox_check_tmp/

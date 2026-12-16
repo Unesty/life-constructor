@@ -1,20 +1,14 @@
 @echo off
 rem ------------------------------------------------------------------
 rem OneTri - the 2022 triangle game on daslang (desktop package).
-rem Layout: bin\daslang.exe + engine\ + game\ + models\ + sounds\.
-rem bin\daslang.exe comes from the official daslang Windows bundle
-rem (see README.md, "Packaging for Windows").
+rem Layout: bin\onetri.exe (compiled host) + bin\daslang.exe (a
+rem sandboxed compatibility alias of the host) + scripts/data.
 rem ------------------------------------------------------------------
 cd /d %~dp0
 if not exist "bin\daslang.exe" (
     echo [run.bat] bin\daslang.exe is missing.
-    echo.
-    echo   1. Download the daslang Windows bundle:
-    echo      https://github.com/GaijinEntertainment/daScript/releases/download/v0.6.5/daslang-bundle-windows-x86_64.zip
-    echo   2. Unpack it on disk.
-    echo   3. Copy bin\daslang.exe and the DLL files next to it into
-    echo      this folder's bin\ directory.
-    echo   4. Start run.bat again.
+    echo   Restore the complete OneTri package; bin\daslang.exe is the
+    echo   sandboxed host compatibility launcher, not a stock SDK file.
     echo.
     pause
     exit /b 1

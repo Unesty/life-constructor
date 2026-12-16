@@ -190,14 +190,56 @@ def tool_safe_rel(path : string; var rel : string&; var error : string&) : bool 
     return true
 }
 
-def private tool_write_allowed(rel : string) : bool {
-    // Generated/dependency trees are never writable by the model.
+def tool_write_allowed(env : ToolEnv; rel : string) : bool {
+    // The model has exactly two writable namespaces: scripts/ for ordinary
+    // sandboxed programs and games/ for headless sandboxed engine games.
+    // The configured context JSON is the only data-file exception.  Every
+    // executable/project source is read-only: chat/, engine/, maze/, game/,
+    // tools/ and every CMake file.  In particular a reminder remains
+    // writable only when it lives in the model-owned scripts/games tree;
+    // the legacy chat/reminder.das path is not writable.
+    if (empty(rel) || find(rel, "\\") >= 0) return false
     let parts <- split(rel, "/")
+    for (part in parts) {
+        if (empty(part) || part == "." || part == "..") return false
+    }
+    if (!empty(env.config.context_path) && rel == env.config.context_path
+        && ends_with(to_lower(rel), ".json")) return true
     let first = empty(parts) ? "" : parts[0]
-    if (first == "build" || first == "sdk" || first == "verify") return false
-    if (starts_with(rel, "web/runtime") || starts_with(rel, "web/cache")) return false
-    if (rel == "chat/undo.json") return false
-    return true
+    if (first == "scripts" || first == "games") return true
+    return false
+}
+
+def private tool_path_is_engine_game(rel : string) : bool {
+    return rel == "games" || starts_with(rel, "games/")
+}
+
+def private tool_run_allowed(env : ToolEnv; rel, prefix : string) : bool {
+    if (!ends_with(to_lower(rel), ".das")) return false
+    if (prefix == "test") return rel == env.config.test_path
+    if (prefix == "move") {
+        return rel == path_join(env.config.runs_dir, "self_move.das")
+    }
+    if (prefix == "reminder" || prefix == "reminder-check") {
+        return rel == env.config.reminder_path
+    }
+    // The configured regression test is the one protected source tree the
+    // model may execute: it is immutable to the write tool and the host runs
+    // it in a trusted profile.  Everything else must be model-writable.
+    if (rel == env.config.test_path) return true
+    if (rel == env.config.context_path || rel == env.config.reminder_path) return false
+    return tool_write_allowed(env, rel)
+}
+
+def tool_execution_profile(env : ToolEnv; rel, prefix : string) : string {
+    if (prefix == "move") return "move"
+    if (prefix == "reminder" || prefix == "reminder-check") return "run"
+    // A protected configured test cannot be modified by the model; run it
+    // as trusted code.  A test path inside scripts/ or games/ remains
+    // untrusted and is sandboxed like any other model-written program.
+    if (rel == env.config.test_path && !tool_write_allowed(env, rel)) return "trusted"
+    if (tool_path_is_engine_game(rel)) return "engine"
+    return "run"
 }
 
 def private tool_normalize_script_arg(raw : string; var rel : string&) : bool {
@@ -217,6 +259,25 @@ def private tool_normalize_script_arg(raw : string; var rel : string&) : bool {
 
 def tool_abs(env : ToolEnv; rel : string) : string {
     return path_join(env.root, rel)
+}
+
+def private tool_rel_has_symlink(env : ToolEnv; rel : string) : bool {
+    // tool_safe_rel is lexical only.  A pre-existing symlink below an
+    // allowed directory must not turn a model write into a protected-file
+    // write (for example scripts/link -> ../../chat).  Check every existing
+    // component below the trusted workspace root; the root itself is the
+    // user's chosen boundary.
+    if (empty(rel) || cfg_is_absolute(rel)) return false
+    var current = env.root
+    let parts <- split(rel, "/")
+    for (part in parts) {
+        if (empty(part) || part == ".") continue
+        current = path_join(current, part)
+        var error : string
+        if (is_symlink(current, error)) return true
+        if (!fexist(current)) break
+    }
+    return false
 }
 
 def private tool_next_log(var env : ToolEnv&; prefix : string) : string {
@@ -244,6 +305,18 @@ def tool_daslang_path(env : ToolEnv) : string {
     return "daslang{suffix}"
 }
 
+def tool_host_path(env : ToolEnv) : string {
+    // Isolation is enforced by the compiled OneTri host, never by the
+    // stock daslang launcher.  If the host is absent, execution fails
+    // closed instead of silently running an unsandboxed program.
+    let exe = get_executable_path()
+    let suffix = ends_with(exe, ".exe") ? ".exe" : ""
+    if (find(to_lower(exe), "onetri") >= 0) return exe
+    let sibling = path_join(dir_name(exe), "onetri{suffix}")
+    if (fexist(sibling)) return sibling
+    return ""
+}
+
 def private tool_cap_text(text : string; limit : int; var truncated : bool&) : string {
     //! Keep both the beginning (program markers) and the end (compiler or
     //! runtime diagnostics) of an oversized text blob.
@@ -267,22 +340,45 @@ def tool_run_script(var env : ToolEnv&; script_rel : string; args : array<string
     if (!ends_with(to_lower(script_rel), ".das")) {
         return tool_error("only .das files may be executed")
     }
-    if (!tool_write_allowed(script_rel)) {
+    // Lexical path checks alone are not enough: a link below scripts/ or
+    // games/ must not execute a file outside the workspace (or turn a
+    // protected entry point into a model-selected program).
+    if (tool_rel_has_symlink(env, script_rel)) {
+        return tool_error("script path contains a symlink")
+    }
+    if (!tool_run_allowed(env, script_rel, prefix)) {
         return tool_error("script path is protected")
     }
     let script_abs = tool_abs(env, script_rel)
     if (!fexist(script_abs)) {
         return tool_error("script not found: {script_rel}")
     }
-    let log_rel = tool_next_log(env, prefix)
-    let log_abs = cfg_path(env.root, log_rel)
-    var argv <- [tool_daslang_path(env), script_abs, "--"]
+    let host = tool_host_path(env)
+    if (empty(host)) {
+        return tool_error("sandboxed execution requires the compiled onetri host")
+    }
+    let profile = tool_execution_profile(env, script_rel, prefix)
+    var argv <- [host]
+    if (profile == "trusted") {
+        argv |> push("-trusted-chat")
+    } elif (profile == "engine") {
+        argv |> push("-sandbox-engine")
+    } elif (profile == "move") {
+        argv |> push("-sandbox-move")
+    } else {
+        argv |> push("-sandbox-run")
+    }
+    argv |> push("-script")
+    argv |> push(script_abs)
+    argv |> push("--")
     for (a in args) {
         if (find(a, "\n") >= 0 || find(a, "\r") >= 0) {
             return tool_error("arguments may not contain newlines")
         }
         argv |> push(a)
     }
+    let log_rel = tool_next_log(env, prefix)
+    let log_abs = cfg_path(env.root, log_rel)
     var captured : string
     var env_vars : array<string>
     let timeout = timeout_seconds > 0 ? timeout_seconds : env.config.run_timeout_seconds
@@ -338,6 +434,9 @@ def tool_run_script(var env : ToolEnv&; script_rel : string; args : array<string
 }
 
 def private tool_read_impl(var env : ToolEnv&; rel : string; offset, limit : int) : ToolOutcome {
+    // read promises a file under the workspace.  Do not follow a link out
+    // of it (the final component and every parent are checked).
+    if (tool_rel_has_symlink(env, rel)) return tool_error("read path contains a symlink")
     let abs = tool_abs(env, rel)
     if (rel == env.config.context_path) {
         env.read_context_this_turn = true
@@ -382,6 +481,9 @@ def private tool_search_impl(var env : ToolEnv&; query, base_rel : string) : Too
     var matches : array<string>
     var truncated = false
     if (empty(query)) return tool_error("query is required")
+    if (!empty(base_rel) && tool_rel_has_symlink(env, base_rel)) {
+        return tool_error("search path contains a symlink")
+    }
     let needle = to_lower(query)
     let start_abs = empty(base_rel) ? env.root : tool_abs(env, base_rel)
     if (!fexist(start_abs)) return tool_error("search path not found")
@@ -434,6 +536,10 @@ def tool_collect_files(root, rel : string; var files : array<string>&) {
         if (name == "." || name == "..") return
         let child_rel = empty(rel) ? name : "{rel}/{name}"
         let abs = path_join(root, child_rel)
+        // stat() follows links; skip them so a search cannot leave the
+        // workspace through a directory/file symlink.
+        var link_error : string
+        if (is_symlink(abs, link_error)) return
         var st : FStat
         if (!stat(abs, st)) return
         if (st.is_dir) {
@@ -446,8 +552,22 @@ def tool_collect_files(root, rel : string; var files : array<string>&) {
     }
 }
 
-def private tool_compile_only(var env : ToolEnv&; abs : string) : bool {
-    var argv <- [tool_daslang_path(env), "-compile-only", abs]
+def private tool_compile_only(var env : ToolEnv&; rel, abs : string) : bool {
+    // Compile-only is part of the trusted computing base: a model script
+    // must be checked under the same host profile that will execute it.
+    let host = tool_host_path(env)
+    if (empty(host)) return false
+    let profile = tool_execution_profile(env, rel, "run")
+    var argv <- [host, "-compile-only"]
+    if (profile == "trusted") {
+        argv |> push("-trusted-chat")
+    } elif (profile == "engine") {
+        argv |> push("-sandbox-engine")
+    } else {
+        argv |> push("-sandbox-run")
+    }
+    argv |> push("-script")
+    argv |> push(abs)
     var captured = ""
     let noenv : array<string>
     return run_and_capture(argv, env.root, noenv, captured, 60.0) == 0
@@ -732,6 +852,9 @@ def private tool_context_edit_impl(var env : ToolEnv&; arguments : string) : Too
         return tool_error("context_edit needs memory, append_memory, messages, or edits")
     }
     let rel = env.config.context_path
+    if (tool_rel_has_symlink(env, rel)) {
+        return tool_error("context path contains a symlink")
+    }
     let abs = tool_abs(env, rel)
     let old_exists = fexist(abs)
     var old_content = ""
@@ -841,7 +964,10 @@ def private tool_context_edit_impl(var env : ToolEnv&; arguments : string) : Too
 }
 
 def private tool_write_impl(var env : ToolEnv&; rel, content : string) : ToolOutcome {
-    if (!tool_write_allowed(rel)) return tool_error("write path is protected")
+    if (!tool_write_allowed(env, rel)) return tool_error("write path is protected")
+    if (tool_rel_has_symlink(env, rel)) {
+        return tool_error("write path contains a symlink")
+    }
     if (rel == env.config.undo_path) return tool_error("undo record is host-managed")
     let write_limit = max(1024, env.config.max_write_bytes)
     if (length(content) > write_limit) {
@@ -923,7 +1049,7 @@ def private tool_write_impl(var env : ToolEnv&; rel, content : string) : ToolOut
         // JSON escapes and a few recurring syntax slips without masking
         // real errors, which still go through run/read diagnostics.
         compile_checked = true
-        if (!tool_compile_only(env, abs) || !tool_has_export_main(content_to_write)) {
+        if (!tool_compile_only(env, rel, abs) || !tool_has_export_main(content_to_write)) {
             compile_ok = false
             var candidates : array<string>
             tool_repair_das_variants(content_to_write, candidates)
@@ -934,7 +1060,7 @@ def private tool_write_impl(var env : ToolEnv&; rel, content : string) : ToolOut
                 if (empty(normalized)) {
                     normalized = candidate
                 }
-                if (tool_compile_only(env, abs) && tool_has_export_main(candidate)) {
+                if (tool_compile_only(env, rel, abs) && tool_has_export_main(candidate)) {
                     content_to_write = candidate
                     repaired_ok = true
                     compile_ok = true
@@ -1017,7 +1143,8 @@ def private tool_undo_impl(var env : ToolEnv&) : ToolOutcome {
     var rel : string
     var perr : string
     if (!tool_safe_rel(state.path, rel, perr)) return tool_error(perr)
-    if (!tool_write_allowed(rel)) return tool_error("undo path is protected")
+    if (!tool_write_allowed(env, rel)) return tool_error("undo path is protected")
+    if (tool_rel_has_symlink(env, rel)) return tool_error("undo path contains a symlink")
     if (length(state.content) > max(1024, env.config.max_write_bytes)) {
         return tool_error("undo content is too large to restore safely")
     }
@@ -1073,7 +1200,7 @@ def private tool_undo_impl(var env : ToolEnv&) : ToolOutcome {
     var compile_ok = true
     if (state.existed && ends_with(to_lower(rel), ".das") && rel != env.config.reminder_path) {
         compile_checked = true
-        compile_ok = tool_compile_only(env, abs) && tool_has_export_main(state.content)
+        compile_ok = tool_compile_only(env, rel, abs) && tool_has_export_main(state.content)
     }
     return ToolOutcome(
         ok = true,
@@ -1083,6 +1210,7 @@ def private tool_undo_impl(var env : ToolEnv&) : ToolOutcome {
 }
 
 def private tool_open_impl(var env : ToolEnv&; rel : string) : ToolOutcome {
+    if (tool_rel_has_symlink(env, rel)) return tool_error("open path contains a symlink")
     let abs = tool_abs(env, rel)
     if (!fexist(abs)) return tool_error("file not found: {rel}")
     env.opened_paths |> push(rel)
@@ -1176,6 +1304,9 @@ def private tool_move_impl(var env : ToolEnv&; code : string) : ToolOutcome {
     if (empty(code)) return tool_error("move code is required")
     if (length(code) > 32768) return tool_error("move code is too long")
     let rel = path_join(env.config.runs_dir, "self_move.das")
+    if (tool_rel_has_symlink(env, rel)) {
+        return tool_error("move path contains a symlink")
+    }
     let abs = cfg_path(env.root, rel)
     mkdir_rec(dir_name(abs))
     let wrapper = ("options gen2\n" +
@@ -1409,7 +1540,7 @@ def tool_definitions() : array<Tool> {
         parameters = "\{\"type\":\"object\",\"properties\":\{\"query\":\{\"type\":\"string\"\},\"path\":\{\"type\":\"string\",\"description\":\"optional file or directory\"\}\},\"required\":[\"query\"]\}")))
     tools |> push(Tool(_type = "function", _function = FunctionDef(
         name = "write",
-        description = "Create or overwrite a text file. Use it to edit chat/context.json and chat/reminder.das.",
+        description = "Create or overwrite a model-writable file: scripts/<name> for ordinary sandboxed programs (including the configured reminder when it lives there), games/<name> for sandboxed engine games, or the configured context JSON. Protected project sources are read-only.",
         parameters = "\{\"type\":\"object\",\"properties\":\{\"path\":\{\"type\":\"string\"\},\"content\":\{\"type\":\"string\"\}\},\"required\":[\"path\",\"content\"]\}")))
     tools |> push(Tool(_type = "function", _function = FunctionDef(
         name = "context_edit",

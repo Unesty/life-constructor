@@ -11,6 +11,17 @@ fail() { echo "ONETRI CHECK FAILED: $1"; exit 1; }
 OUT=$(@ONETRI_MAIN_PREFIX@ -- -selftest 2>&1) || fail "engine selftest crashed"
 echo "$OUT" | grep -q "SELFTEST RESULT OK" || { echo "$OUT" | tail -5; fail "engine selftest"; }
 
+# The conventional bin/daslang name is a sandboxed host alias in host
+# packages (the SDK launcher in interpreter-only development builds).  It
+# must accept the stock script-first spelling used by developers/assistants.
+if [ -x ./bin/daslang ]; then
+    if [ -x ./bin/onetri ]; then
+        cmp -s ./bin/onetri ./bin/daslang || fail "bin/daslang is not the sandboxed host alias"
+    fi
+    OUT=$(./bin/daslang engine/app.das -- -selftest 2>&1) || fail "bin/daslang engine selftest crashed"
+    echo "$OUT" | grep -q "SELFTEST RESULT OK" || { echo "$OUT" | tail -5; fail "bin/daslang engine selftest"; }
+fi
+
 OUT=$(@ONETRI_MAZE_PREFIX@ -- -selftest 2>&1) || fail "maze selftest crashed"
 echo "$OUT" | grep -q "MZTEST RESULT OK" || { echo "$OUT" | tail -5; fail "maze selftest"; }
 
@@ -24,5 +35,10 @@ echo "$OUT" | grep -q "STATE gs=5 score=0 lives=3 kills=0 wave=1 grazes=0 bullet
 OUT=$(@ONETRI_MAZE_PREFIX@ -- -backend null -auto-solve -seed 7 -max-frames 9000 2>&1) || fail "maze golden crashed"
 echo "$OUT" | grep -q "POLYCHECK tris 7177 frames 7177" || { echo "$OUT"; fail "maze polycheck"; }
 echo "$OUT" | grep -q "STATE px=2.1 py=4.5 yaw=6.2 won=1 time=79.0 frames=7177 seed=7" || { echo "$OUT"; fail "maze golden"; }
+
+if [ -x ./bin/onetri ] && command -v cmake >/dev/null 2>&1; then
+    OUT=$(cmake -DCHECK_STAGE="$PWD" -DCHECK_HOST="$PWD/bin/onetri" \
+        -P cmake/SandboxCheck.cmake 2>&1) || { echo "$OUT"; fail "sandbox isolation"; }
+fi
 
 echo "ONETRI PORTABLE CHECK OK"

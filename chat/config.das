@@ -23,7 +23,7 @@ struct ChatConfig {
     timeout_seconds : int = 300
     workspace_root : string = "."
     context_path : string = "chat/context.json"
-    reminder_path : string = "chat/reminder.das"
+    reminder_path : string = "scripts/reminder.das"
     runs_dir : string = "chat/runs"
     move_state_path : string = "chat/move_state.json"    //!< agent self-program state for this chat window
     undo_path : string = "chat/undo.json"            //!< host-managed one-level write snapshot

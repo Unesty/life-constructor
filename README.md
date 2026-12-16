@@ -49,7 +49,8 @@ current one, which resumes (last-in-first-out) when the new one ends.
 Windows package layout (mirror of the old dasbox pack):
 
 ```
-bin\daslang.exe      from the official daslang Windows bundle
+bin\onetri.exe       compiled engine host
+bin\daslang.exe      sandboxed compatibility alias (a copy of onetri.exe)
 engine\  game\       daslang sources
 models\  sounds\     data (copied unchanged from the 2022 pack)
 run.bat              launcher
@@ -111,7 +112,7 @@ Useful cache variables (all paths may point outside the checkout):
 | `ONETRI_STAGE_DIR`, `ONETRI_TEMP_DIR`, `ONETRI_DOWNLOAD_DIR` | Staging, scratch and download locations (all under the build tree by default) |
 | `CMAKE_INSTALL_PREFIX` | Install destination (defaults to `build/install`) |
 | `CMAKE_TOOLCHAIN_FILE`, `CMAKE_CXX_COMPILER` | Standard CMake toolchain selection |
-| `ONETRI_BUILD_HOST=OFF` | Stage the interpreter runtime without compiling the host |
+| `ONETRI_BUILD_HOST=OFF` | Stage the interpreter runtime without the sandbox host (development only; never for model scripts) |
 | `ONETRI_ENABLE_VM_TESTS=ON` | Additionally register the VM-only regression stand |
 
 Examples:
@@ -140,8 +141,60 @@ Run a staged or installed copy:
 
 `bin/onetri` can also be invoked directly from any working directory: the
 entry script and runtime data are resolved from the package root.  The
-game and maze do not load ImGui; the chat front-end does.  `-no-imgui` /
-`-imgui` override that automatic choice.
+runtime is fully ImGui-free: game, maze and the chat front-end all draw
+through their own GLFW/OpenGL code, and the staged module set contains no
+ImGui module.
+
+### Model-script sandbox
+
+The chat's `run`/`move` tools never invoke the stock `daslang` launcher.
+They invoke the compiled `bin/onetri` host with an explicit profile:
+
+| Profile | Used by | Boundary |
+| --- | --- | --- |
+| `SandboxRun` | `scripts/*.das`, `run`, reminder | Pure allowlisted modules only; no filesystem, network, process, GLFW, OpenGL, audio, LLVM or unsafe code. |
+| `SandboxMove` | `move(code)` | Same strict runtime, with helper imports disabled; the model supplies animation code, not files/modules. |
+| `SandboxEngine` | `games/*.das` | `engine/api.das` is redirected to the headless one-triangle API; exactly one triangle per frame, no GL backend, no extra windows. |
+| `TrustedChat` | immutable configured test only | Protected test suite; the model cannot write its sources. |
+| `TrustedEngine` | `engine/app.das`, `maze/app.das` | The normal game/maze entry points only. |
+
+Trusted is a property of an exact protected entry point, not a command-line
+capability.  `-trusted-engine` or `-trusted-chat` on `scripts/`, `games/`, a
+temporary file, or any other path is ignored and the host re-derives the
+least-privilege sandbox profile.  This applies to the assistant/developer
+exactly as it applies to the chat model.
+
+In a host build the staged/package `bin/daslang` is a byte-for-byte copy of
+`bin/onetri`, not the unrestricted stock SDK launcher.  It accepts the
+traditional `daslang script.das [args]` spelling, so the assistant cannot
+side-step the policy by using the familiar launcher.  The stock SDK launcher
+is not shipped in host packages.  `ONETRI_BUILD_HOST=OFF` remains an
+interpreter-only development mode and provides no sandbox; it must not be
+used to run model-written programs.
+
+`write` is an allowlist too: only `scripts/`, `games/` and the configured
+context JSON are writable.  The default reminder lives at
+`scripts/reminder.das`, so it remains model-editable inside the sandbox; a
+legacy `chat/reminder.das` configuration is read-only.  `chat/`, `engine/`,
+`game/`, `maze/`, `tools/`, CMake files and the rest of the project are
+read-only.  A model helper module is resolved only inside `scripts/` or
+`games/` and remains in the same sandbox.  Existing path components are also
+checked for symlinks: a link below `scripts/` cannot redirect a write into a
+protected source tree, and `read`/`search`/`open`/`run` refuse links that
+would leave the workspace (search also skips links during recursive walks).
+
+The boundary is enforced in `tools/host/onetri_host.cpp` and `chat/tools.das`,
+not by the prompt: dynamic modules are allowlisted before their descriptors
+run, every `require` is checked after path resolution, textual `include` is
+restricted to the same model-owned files, annotations/options/unsafe are
+restricted, and heap/stack are bounded.  The portable CTest suite includes
+adversarial probes (`cmake/SandboxCheck.cmake`) for system imports, builtin
+file APIs, private renderer access, non-triangle draw calls, extra windows,
+missing/extra triangles, helper/include escapes, assistant trusted-flag and
+`bin/daslang` entry points, and symlink read/write/run escapes.  Package verification repeats
+those probes against the relocated ZIP, checks that `bin/daslang` is the
+sandboxed host alias, and rejects non-allowlisted modules, ImGui files,
+caches and test artefacts.
 
 The checkout is source-only: `sdk/` is not stored in the workspace.  CMake
 uses the downloaded SDK bundle for both runtime and script libraries, while
@@ -191,7 +244,7 @@ Configuration is plain JSON in `chat/config.json`:
   "max_run_output_bytes": 262144,
   "max_write_bytes": 262144,
   "context_path": "chat/context.json",
-  "reminder_path": "chat/reminder.das",
+  "reminder_path": "scripts/reminder.das",
   "runs_dir": "chat/runs"
 }
 ```
@@ -321,9 +374,10 @@ conversation.  `context_edit` is the small-edit interface: it can append a
 prompt-engineering note to memory, rewrite individual old messages, remove
 low-value old messages, or replace a group of old turns while the host keeps
 the live turn.  `write` remains available for full JSON edits/compaction.
-`chat/reminder.das` is executed with `daslang` before every user turn and its
-stdout is included in the system prompt; the model can edit both files with
-`write`, and a reminder edit takes effect on the next turn.
+`scripts/reminder.das` is executed in the strict sandbox before every user
+turn and its stdout is included in the system prompt; the model can edit it
+with `write`, and a reminder edit takes effect on the next turn.  The legacy
+`chat/reminder.das` path is protected source and is never model-writable.
 Replacement context JSON is validated before it is accepted: memory must be
 present and non-empty, stored messages must be user/assistant objects only
 (no bare strings or tool protocol), and the live turn is always supplied by
@@ -415,7 +469,7 @@ chat/mouth.das        OBJ loader, proportional red mouth and lip-sync
 chat/config.das/json  Ollama / OpenAI-compatible JSON configuration
 chat/models.das       exact server model-tag discovery (--models)
 chat/context.das/json editable model memory and conversation
-chat/reminder.das     editable daslang reminder, run every turn
+scripts/reminder.das  editable sandboxed daslang reminder, run every turn
 chat/tools.das        read/search/write/open/move/run/test
 chat/self_program.das agent-authored frame protocol and playback
 chat/tts.das          local espeak-ng/espeak speech, off the UI thread
