@@ -226,9 +226,14 @@ if(ONETRI_BUILD_HOST)
             "LINKER:-rpath,\$ORIGIN/../${ONETRI_RUNTIME_LIBDIR}")
     endif()
     if(MSVC)
-        target_compile_options(onetri_host PRIVATE /W3 /permissive-)
+        # The official daslang runtime libraries are built without RTTI.
+        target_compile_options(onetri_host PRIVATE /W3 /permissive- /GR-)
     else()
-        target_compile_options(onetri_host PRIVATE -Wall -Wextra -Wno-unused-parameter)
+        # Match the official daslang libraries: with RTTI enabled the host
+        # references typeinfo symbols that liblibDaScriptDyn_runtime.so does
+        # not export (for example das::LinearChunkAllocator), which fails at
+        # link time on newer GCC toolchains.
+        target_compile_options(onetri_host PRIVATE -Wall -Wextra -Wno-unused-parameter -fno-rtti)
     endif()
     # Multi-config generators (Visual Studio, Xcode, Ninja Multi-Config)
     # otherwise append Debug/Release/etc. to the runtime output directory.
