@@ -25,6 +25,8 @@
 //   -dasroot PATH  the das root (default: the host's parent directory -
 //                  sdk/ in the workspace, the zip root in the release)
 //   -jit           run the script through the built-in LLVM JIT
+//   -imgui         load the ImGui modules even for a non-chat entry script
+//   -no-imgui      do not load the ImGui modules (default for game/maze)
 // ------------------------------------------------------------------------
 #include "daScript/daScript.h"
 #include "daScript/misc/sysos.h"
@@ -52,6 +54,12 @@
 #  define onetri_getcwd getcwd
 #  define onetri_chdir chdir
 #endif
+#if !defined(_WIN32)
+#  include <dlfcn.h>
+#endif
+#include <sys/stat.h>
+#include <climits>
+#include <cstdlib>
 #include <string>
 #include <vector>
 #include <cstdio>
@@ -62,6 +70,97 @@
 das::FileAccessPtr get_file_access ( char *pak );
 
 namespace onetri_host {
+
+static bool file_exists ( const std::string &path ) {
+#if defined(_WIN32)
+    struct _stat st;
+    return _stat(path.c_str(), &st) == 0;
+#else
+    struct stat st;
+    return stat(path.c_str(), &st) == 0;
+#endif
+}
+
+static bool is_absolute_path ( const std::string &p ) {
+    if (p.empty()) return false;
+    if (p[0] == '/' || p[0] == '\\') return true;
+    return p.size() > 2 && p[1] == ':';
+}
+
+static std::string slash_path ( std::string p ) {
+    for (auto &c : p) if (c == '\\') c = '/';
+    return p;
+}
+
+static std::string absolute_path ( const std::string &p ) {
+#if defined(_WIN32)
+    char buf[_MAX_PATH];
+    if (_fullpath(buf, p.c_str(), _MAX_PATH)) return std::string(buf);
+#else
+    char buf[PATH_MAX];
+    if (realpath(p.c_str(), buf)) return std::string(buf);
+#endif
+    return p;
+}
+
+static bool path_is_within ( const std::string &path, const std::string &dir ) {
+    std::string p = slash_path(absolute_path(path));
+    std::string d = slash_path(absolute_path(dir));
+    while (d.size() > 1 && d.back() == '/') d.pop_back();
+    return p == d || p.rfind(d + "/", 0) == 0;
+}
+
+static bool path_has_dir ( const std::string &path, const std::string &dir ) {
+    std::string p = slash_path(path);
+    return p == dir || p.rfind(dir + "/", 0) == 0 ||
+           p.find("/" + dir + "/") != std::string::npos;
+}
+
+// A direct `bin/onetri` invocation may use any working directory.  Keep
+// explicit paths that exist relative to the caller, and otherwise resolve
+// script paths (notably the default engine/app.das) from the runtime root.
+static std::string resolve_script_path ( const std::string &dasroot,
+                                         const std::string &script,
+                                         bool &from_dasroot ) {
+    from_dasroot = false;
+    if (script.empty() || is_absolute_path(script) || file_exists(script)) {
+        return script;
+    }
+    std::string candidate = dasroot + "/" + script;
+    if (file_exists(candidate)) {
+        from_dasroot = true;
+        return candidate;
+    }
+    return script;
+}
+
+static std::string exe_dir();
+
+// The official bundle's shared modules have a RUNPATH into their own
+// glfw_dyn directory, but a pruned/relocated module directory can fall back
+// to an older system libglfw that lacks the IME entry points.  Loading the
+// bundled ABI library first makes every later module resolve its SONAME
+// (libglfw.so.3 / libglfw.3.dylib) to the matching runtime.
+static void preload_bundled_glfw ( const std::string &dasroot ) {
+    std::string dir = dasroot + "/lib/";
+#if defined(_WIN32)
+    const char *names[] = { "glfw3.dll" };
+    dir = exe_dir() + "/";
+#elif defined(__APPLE__)
+    const char *names[] = { "libglfw.3.dylib", "libglfw.dylib" };
+#else
+    const char *names[] = { "libglfw.so.3", "libglfw.so.3.5", "libglfw.so" };
+#endif
+    for (const char *name : names) {
+        std::string path = dir + name;
+        if (!file_exists(path)) continue;
+#if defined(_WIN32)
+        if (LoadLibraryA(path.c_str())) return;
+#else
+        if (dlopen(path.c_str(), RTLD_NOW | RTLD_GLOBAL)) return;
+#endif
+    }
+}
 
 static std::string exe_dir() {
 #if defined(_WIN32)
@@ -93,14 +192,17 @@ static void report_errors(const das::ProgramPtr &program) {
 
 
 static int run_game ( const std::string &dasroot, const std::string &script,
-                      bool jit, const std::vector<std::string> &tail ) {
+                      bool jit, bool load_imgui,
+                      const std::vector<std::string> &tail ) {
     using namespace das;
     // the daslang CLI registration order: builtins, Initialize
     register_builtin_modules();
     setDasRoot(dasroot);
+    preload_bundled_glfw(dasroot);
 
     TextWriter tout;
     auto access = get_file_access(nullptr);
+    bool modules_ok = true;
 
     // dynamic modules: the OFFICIAL embedding API (daScript/ast/dyn_modules.h)
     // scans <dasroot>/modules/*/.das_module descriptors and runs their
@@ -117,14 +219,24 @@ static int run_game ( const std::string &dasroot, const std::string &script,
             return 1;
         }
         std::vector<std::string> loadModules;
-        bool ok = require_dynamic_modules(access, dasroot, "", loadModules, tout);
+        std::vector<std::string> disabledModules;
+        // The game and maze are plain OpenGL applications; only the chat
+        // front-end uses ImGui.  Do not let the optional chat UI decide
+        // whether the game can start.
+        if (!load_imgui) disabledModules.push_back("dasImgui");
+        bool ok = require_dynamic_modules(access, dasroot, "", loadModules,
+                                           disabledModules, tout);
         if (origcwd[0]) onetri_chdir(origcwd);
-        if (ok == false) {
+        modules_ok = ok;
+        if (!modules_ok) {
             fprintf(stderr, "HOST ERROR: dynamic module initialization failed\n%s", tout.str().c_str());
-            return 1;
         }
     }
+    // Initialize even after a descriptor failure: the module environment is
+    // then balanced by the single Shutdown in main(), instead of tripping
+    // the runtime's g_envTotal atexit guard.
     Module::Initialize();
+    if (!modules_ok) return 1;
 
     ModuleFileCache moduleCache;
     ModuleGroup dummyGroup;
@@ -179,6 +291,8 @@ int main ( int argc, char **argv ) {
     std::string script = "engine/app.das";
     std::string dasroot;
     bool jit = false;
+    bool force_imgui = false;
+    bool force_no_imgui = false;
     std::vector<std::string> tail;
     bool after_dd = false;
     for (int i = 1; i < argc; ++i) {
@@ -195,6 +309,8 @@ int main ( int argc, char **argv ) {
             continue;
         }
         if (!after_dd && a == "-jit") { jit = true; continue; }
+        if (!after_dd && a == "-imgui") { force_imgui = true; continue; }
+        if (!after_dd && a == "-no-imgui") { force_no_imgui = true; continue; }
         tail.push_back(a);
     }
     if (dasroot.empty()) {
@@ -204,7 +320,22 @@ int main ( int argc, char **argv ) {
         size_t s = d.rfind('/');
         dasroot = s == std::string::npos ? std::string(".") : d.substr(0, s);
     }
-    int rc = onetri_host::run_game(dasroot, script, jit, tail);
+    bool run_from_dasroot = false;
+    script = onetri_host::resolve_script_path(dasroot, script, run_from_dasroot);
+    // A direct bin/onetri call from another directory should behave like the
+    // launcher: the runtime root supplies scripts and their data (sounds,
+    // models, chat state).  An existing caller-relative script keeps the
+    // caller's working directory.
+    if (onetri_host::path_is_within(script, dasroot)) run_from_dasroot = true;
+    if (run_from_dasroot) script = onetri_host::absolute_path(script);
+    if (run_from_dasroot && onetri_chdir(dasroot.c_str()) != 0) {
+        fprintf(stderr, "HOST ERROR: cannot chdir to the das root %s\n", dasroot.c_str());
+        return 1;
+    }
+    bool load_imgui = onetri_host::path_has_dir(script, "chat");
+    if (force_imgui) load_imgui = true;
+    if (force_no_imgui) load_imgui = false;
+    int rc = onetri_host::run_game(dasroot, script, jit, load_imgui, tail);
     das::Module::Shutdown(true, true);
     return rc;
 }

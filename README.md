@@ -138,6 +138,11 @@ Run a staged or installed copy:
 ./check.sh                            # portable regression, no display needed
 ```
 
+`bin/onetri` can also be invoked directly from any working directory: the
+entry script and runtime data are resolved from the package root.  The
+game and maze do not load ImGui; the chat front-end does.  `-no-imgui` /
+`-imgui` override that automatic choice.
+
 The checkout is source-only: `sdk/` is not stored in the workspace.  CMake
 uses the downloaded SDK bundle for both runtime and script libraries, while
 the legacy helpers below recreate `sdk/bin`, `sdk/lib`, `sdk/daslib` and the

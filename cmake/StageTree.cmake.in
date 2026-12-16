@@ -68,6 +68,18 @@ if(STAGE_RUNTIME)
     foreach(file IN LISTS RUNTIME_LIB_FILES)
         file(COPY "${file}" DESTINATION "${STAGE}/${LIBDIR}")
     endforeach()
+    # The official bundle names the GLFW runtime libglfw.so.3.5 (SONAME
+    # libglfw.so.3) but does not ship the linker/loader-name entry.  Modules
+    # depend on the SONAME, so make the staged runtime independently usable
+    # even when their module-local glfw_dyn directory is incomplete.
+    if(EXISTS "${STAGE}/${LIBDIR}/libglfw.so.3.5")
+        file(COPY_FILE "${STAGE}/${LIBDIR}/libglfw.so.3.5"
+                       "${STAGE}/${LIBDIR}/libglfw.so.3")
+    endif()
+    if(EXISTS "${STAGE}/${LIBDIR}/libglfw.3.5.dylib")
+        file(COPY_FILE "${STAGE}/${LIBDIR}/libglfw.3.5.dylib"
+                       "${STAGE}/${LIBDIR}/libglfw.3.dylib")
+    endif()
 endif()
 
 if(NOT BUILD_HOST)
