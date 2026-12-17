@@ -385,6 +385,9 @@ if(ONETRI_BUILD_TESTS)
                 -click-frame 30,60 -mouse-x 1279 -mouse-y 400
         EXPECT "POLYCHECK tris 1000 frames 1000"
                "STATE gs=5 score=0 lives=3 kills=0 wave=1 grazes=0 bullets=3 enemies=4")
+    onetri_add_portable_check(engine_menu
+        COMMAND ${_main} -- -backend null -menu -max-frames 2
+        EXPECT "STATE gs=6")
     onetri_add_portable_check(maze_golden
         COMMAND ${_maze} -- -backend null -auto-solve -seed 7 -max-frames 9000
         EXPECT "POLYCHECK tris 7177 frames 7177"

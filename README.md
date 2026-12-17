@@ -133,6 +133,7 @@ Run a staged or installed copy:
 
 ```sh
 ./run.sh                              # game with title/menu
+./run.sh -menu                        # skip the title; open the main menu
 ./run.sh -script maze/app.das         # standalone maze (compiled host)
 ./run.sh --chat                       # AI chat (same as ./chat.sh)
 ./chat.sh -- --models                 # list exact model tags on the server
@@ -146,7 +147,9 @@ through their own GLFW/OpenGL code, and the staged module set contains no
 ImGui module.  `bin/onetri --help` (or `-h`) prints the host option summary
 and exits before resolving or running a script; the sandboxed
 `bin/daslang --help` alias provides the same help.  Arguments intended for
-the script itself go after `--`.
+the script itself go after `--`.  To skip the title screen and open the
+game menu directly, run `./run.sh -menu` (equivalent to
+`./bin/onetri -- -menu`).
 
 ### Model-script sandbox
 

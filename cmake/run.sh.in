@@ -1,6 +1,7 @@
 #!/bin/sh
 # OneTri / Forest Maze - portable Linux/macOS launcher.
 #   ./run.sh                        - OneTri (title and game menu)
+#   ./run.sh -menu                  - OneTri, straight to the main menu
 #   ./run.sh -script maze/app.das   - Forest Maze (compiled host only)
 #   ./run.sh --chat                 - AI chat with the four-triangle mouth
 set -eu

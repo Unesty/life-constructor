@@ -58,6 +58,7 @@ REQUIRED_TESTS = [
     "engine_selftest",
     "maze_selftest",
     "engine_golden",
+    "engine_menu",
     "maze_golden",
     "chat_selftest",
     "sandbox_isolation",

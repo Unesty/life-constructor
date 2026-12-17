@@ -4,7 +4,7 @@ options gc
 // OneTri application shell (desktop): window, frame loop, input, CLI.
 //   daslang engine/app.das -- [-backend gl|null] [-max-frames N]
 //                             [-shot PATH -shot-frame F] [-selftest]
-//                             [-click-frame F] [-mouse-x X -mouse-y Y]
+//                             [-menu] [-click-frame F] [-mouse-x X -mouse-y Y]
 //                             [-keys SPACE=FROM-TO]
 //                             [-shot-dir DIR FROM-TO]
 //                             [--null-audio]         (dasAudio flag)
@@ -61,6 +61,7 @@ var g_click_frames : array<int>
 var g_pulse_frames : array<int>
 var g_selftest    = false
 var g_web_audio   = false
+var g_start_menu  = false
 var g_say_text    = ""
 var g_win : GLFWwindow? = null
 // maze mouse camera: previous cursor position while captured
@@ -155,6 +156,8 @@ def parse_cli {
             i = i + 1
         } elif (a == "-selftest") {
             g_selftest = true
+        } elif (a == "-menu") {
+            g_start_menu = true
         } elif (a == "--web-audio") {
             g_web_audio = true
         } else {
@@ -215,6 +218,9 @@ def gl_loop {
     I3.shot(g_shot_path, g_shot_frame)
     I3.shot_dir(g_shot_dir, g_shot_dfrom, g_shot_dto)
     gm_init()
+    if (g_start_menu) {
+        gm_go_menu()
+    }
     var frame    = 0
     var last : double = glfwGetTime()
     while (g_quit == false) {
@@ -346,6 +352,9 @@ def null_loop {
     I3.shot(g_shot_path, g_shot_frame)
     I3.shot_dir(g_shot_dir, g_shot_dfrom, g_shot_dto)
     gm_init()
+    if (g_start_menu) {
+        gm_go_menu()
+    }
     var frame = 0
     var quit  = false
     while (quit == false) {
