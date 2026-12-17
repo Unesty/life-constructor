@@ -35,10 +35,12 @@ require glfw/glfw_boost
 require ../engine/api.das
 require ../engine/pixfont.das
 require ../engine/sound.das
+require ../engine/input.das
 require ../engine/selftest.das
 require ../engine/audio_out.das
 require ../engine/tts_runtime.das
 require ../game/main.das
+require ../game/menu.das
 require ../maze/maze_sim.das
 require ../game/game_shared.das
 require ../game/catch_sim.das
@@ -70,6 +72,27 @@ var g_win : GLFWwindow? = null
 var g_look_x = 0.0
 var g_look_init = false
 var g_maze_captured = false
+var g_window_title_cache = ""
+
+def app_update_window_title {
+    if (g_win == null) { return }
+    var title = "OneTri"
+    if (gs == GameState.opening) {
+        title = "OneTri - opening: wait for triangle, then click it"
+    } elif (gs == GameState.menu) {
+        title = "OneTri - {menu_name(menu_sel)}: {menu_help(menu_sel)} - arrows select, Enter/click center plays"
+    } elif (gs == GameState.catching) {
+        title = "OneTri - CATCH: click the moving triangle"
+    } elif (gs == GameState.shmup) {
+        title = "OneTri - SHOOTER: move mouse to aim, auto-fire"
+    } elif (gs == GameState.maze) {
+        title = "OneTri - FOREST MAZE: WASD move, mouse look"
+    }
+    if (title != g_window_title_cache) {
+        glfwSetWindowTitle(g_win, title)
+        g_window_title_cache = title
+    }
+}
 
 def parse_cli {
     cli_collect()
@@ -236,6 +259,7 @@ def gl_loop {
     }
     var frame    = 0
     var last : double = glfwGetTime()
+    lmb_reset()
     while (g_quit == false) {
         glfwPollEvents()
         // explicit -mouse-x/-mouse-y force the cursor every frame: a GL
@@ -254,7 +278,11 @@ def gl_loop {
         for (cf in g_click_frames) {
             if (frame == cf) { clicked = true }
         }
-        if (glfwGetMouseButton(g_win, 0) == 1) { clicked = true }
+        // Physical mouse input is an edge, not a held level. Without this,
+        // the click that dismisses the intro can leak into the freshly opened
+        // menu and start the default game before the user can choose.
+        let mouse_down = glfwGetMouseButton(g_win, 0) == 1
+        if (lmb_pressed(mouse_down)) { clicked = true }
         // SPACE = the shooter's pulse button, edge-detected; -keys
         // SPACE=FROM-TO holds it over frame ranges (verification)
         let space    = glfwGetKey(g_win, GLFW_KEY_SPACE) == 1
@@ -314,6 +342,7 @@ def gl_loop {
         g_esc_prev = esc_now
         if (glfwWindowShouldClose(g_win) != 0) { g_quit = true }
         gm_frame(dt, mx, my, clicked, pulse)
+        app_update_window_title()
         // maze movement voices sound only in the real GL/audio shell;
         // headless selftests/goldens stay silent and deterministic
         mz_audio = gs == GameState.maze

@@ -32,7 +32,7 @@ The verification counts submitted polygons and asserts
 | state | behavior |
 |---|---|
 | opening | tri.das opening: a 3-second TRIANGLE mark, juggling → moving → talking/dancing → click the triangle to purr → thank-you → lets-play; restored 2022 audio clips; final click → menu |
-| menu | one game per screen: **CATCH / SHOOTER / FOREST MAZE**; UP/DOWN text buttons (or arrow keys) switch, click the centre / Enter starts, ESC quits |
+| menu | one choice at a time with a mode-specific hint: **CATCH** = click the triangle; **SHOOTER** = move the mouse to aim, auto-fire; **FOREST MAZE** = WASD to move, mouse to look. Up/Down or the top/bottom click zones change mode; click the centre or press Enter to start. The selected mode also gets a distinct animated triangle and spoken cue where available. |
 | catch | click the triangle mid-flight; 5 lives (the color encodes them); win at 15 catches |
 | win   | click → theater |
 | theater | click cycles cube / pyramid / crystal / starship |

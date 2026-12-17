@@ -22,13 +22,20 @@ def menu_name(i : int) : string {
     return "FOREST MAZE"
 }
 
+def menu_help(i : int) : string {
+    if (i == 0) { return "CLICK TRIANGLE TO CATCH" }
+    if (i == 1) { return "MOVE MOUSE AUTO FIRE" }
+    return "WASD MOVE MOUSE LOOK"
+}
+
 def menu_build {
-    // one option per screen; UP / DOWN are the top/bottom buttons
-    build_scan("UP", -1, 40, 6, false)
-    build_scan("SELECT GAME", -1, 160, 5, true)
-    build_scan(menu_name(menu_sel), -1, 290, 10, true)
-    build_scan("CLICK TO PLAY", -1, 560, 4, true)
-    build_scan("DOWN", -1, 710, 6, true)
+    // One choice at a time, with a plain-language description and
+    // controls. The top and bottom zones are also clickable.
+    build_scan("CHOOSE GAME", -1, 45, 6, false)
+    build_scan(menu_name(menu_sel), -1, 190, 10, true)
+    build_scan(menu_help(menu_sel), -1, 315, 4, true)
+    build_scan("UP DOWN CHANGE", -1, 545, 4, true)
+    build_scan("CLICK CENTER PLAY", -1, 675, 4, true)
     scan_cycles = true
 }
 

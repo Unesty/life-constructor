@@ -12,6 +12,7 @@ require ../engine/space3d.das
 require ../engine/tts_runtime.das
 require ../engine/pixfont.das
 require ../engine/api.das
+require ../engine/input.das
 require math
 require strings
 require ../game/game_shared.das
@@ -772,6 +773,12 @@ def st_shmup_e2e {
 }
 
 def st_tri_opening {
+    lmb_reset()
+    st_eq("mouse first press", lmb_pressed(true) ? 1 : 0, 1)
+    st_eq("mouse held not repeat", lmb_pressed(true) ? 1 : 0, 0)
+    st_eq("mouse release", lmb_pressed(false) ? 1 : 0, 0)
+    st_eq("mouse second press", lmb_pressed(true) ? 1 : 0, 1)
+    lmb_reset()
     I3.init(RenderBackend.none)
     gm_init()
     st_eq("tri opening boot", gs == GameState.opening ? 1 : 0, 1)
@@ -791,6 +798,8 @@ def st_tri_opening {
     st_eq("tri dance", tri_phase == TriIntroPhase.waiting ? 1 : 0, 1)
     gm_frame(1.0 / 60.0, 640.0, 430.0, true, false)
     st_eq("tri click purr", tri_phase == TriIntroPhase.purring ? 1 : 0, 1)
+    gm_frame(1.0 / 60.0, 640.0, 430.0, false, false)
+    st_eq("tri purr visual response", abs(tri_open_a.y - tri_open_base_a.y) > 0.1 ? 1 : 0, 1)
     time_now = tri_phase_start + 2.01
     gm_frame(1.0 / 60.0, 640.0, 430.0, false, false)
     st_eq("tri purr done", tri_phase == TriIntroPhase.tank ? 1 : 0, 1)
@@ -813,6 +822,9 @@ def st_menu {
     let seed0 = g_seed
     gm_init()
     st_eq("menu boot opening", gs == GameState.opening ? 1 : 0, 1)
+    st_eq("menu catch explanation", menu_help(0) == "CLICK TRIANGLE TO CATCH" ? 1 : 0, 1)
+    st_eq("menu shooter explanation", menu_help(1) == "MOVE MOUSE AUTO FIRE" ? 1 : 0, 1)
+    st_eq("menu maze explanation", menu_help(2) == "WASD MOVE MOUSE LOOK" ? 1 : 0, 1)
     gm_start_menu(0)
     // CATCH preselected by the opening handoff
     st_eq("menu opens", gs == GameState.menu ? 1 : 0, 1)

@@ -176,15 +176,25 @@ def gm_open_update(clicked : bool) {
         tri_open_a = tri_open_base_a
         tri_open_b = tri_open_base_b
         tri_open_c = tri_open_base_c
-        if (clicked && tri_intersect(tri_open_a.x, tri_open_a.y, tri_open_b.x, tri_open_b.y, tri_open_c.x, tri_open_c.y, mpos)) {
+        let center = (tri_open_base_a + tri_open_base_b + tri_open_base_c) / 3.0
+        // Slightly forgiving hit margin so the visible target is easy to
+        // click even when the cursor lands near an edge.
+        let ha = center + (tri_open_base_a - center) * 1.08
+        let hb = center + (tri_open_base_b - center) * 1.08
+        let hc = center + (tri_open_base_c - center) * 1.08
+        if (clicked && tri_intersect(ha.x, ha.y, hb.x, hb.y, hc.x, hc.y, mpos)) {
             sfx_play("click")
             gm_open_phase(TriIntroPhase.purring)
             gm_open_request_sound("tri_purr")
         }
     } elif (tri_phase == TriIntroPhase.purring) {
-        tri_open_a = tri_open_base_a
-        tri_open_b = tri_open_base_b
-        tri_open_c = tri_open_base_c
+        // A clear, immediate visual confirmation: the triangle visibly
+        // throbs while the original purr clip plays.
+        let center = (tri_open_base_a + tri_open_base_b + tri_open_base_c) / 3.0
+        let pulse = 1.0 + 0.11 * sin(elapsed * 10.0)
+        tri_open_a = center + (tri_open_base_a - center) * pulse
+        tri_open_b = center + (tri_open_base_b - center) * pulse
+        tri_open_c = center + (tri_open_base_c - center) * pulse
         if ((tri_open_sound != "" && voice_cur != tri_open_sound) || (tri_open_sound == "" && elapsed >= 2.0) || elapsed >= 12.0) {
             gm_open_phase(TriIntroPhase.tank)
             gm_open_request_sound("tri_thank")
@@ -222,8 +232,23 @@ def gm_open_draw {
         var col = float3(1.0, 0.2, 0.2)
         if (tri_phase == TriIntroPhase.talking2) {
             col = float3(0.55 + 0.45 * sin(time_now * 2.1), 0.55 + 0.45 * sin(time_now * 2.7), 0.55 + 0.45 * sin(time_now * 3.3))
+        } elif (tri_phase == TriIntroPhase.purring) {
+            let glow = 0.65 + 0.35 * (0.5 + 0.5 * sin((time_now - tri_phase_start) * 10.0))
+            col = float3(0.2, glow, 0.8)
         }
         I3.tri(tri_open_a.x, tri_open_a.y, tri_open_b.x, tri_open_b.y, tri_open_c.x, tri_open_c.y, col)
+    }
+}
+
+def gm_menu_announce {
+    // These existing voice lines explain the two main modes while the
+    // selection changes; maze gets a clear UI chime instead.
+    if (menu_sel == 0) {
+        say("intro")
+    } elif (menu_sel == 1) {
+        say("shoot")
+    } else {
+        sfx_play("chime")
     }
 }
 
@@ -232,6 +257,41 @@ def gm_start_menu(sel : int) {
     scan_on = false
     I3.bg(0.0, 0.0, 0.0)
     menu_set(sel)
+    gm_menu_announce()
+}
+
+def gm_menu_draw {
+    let sw = float(I3.scr_w())
+    let sh = float(I3.scr_h())
+    var cx = sw * 0.5
+    var cy = sh * 0.52
+    var size = 68.0
+    var ang = time_now * 0.7
+    var col = float3(1.0, 0.55, 0.12)
+    if (menu_sel == 0) {
+        // Catch: a warm, bobbing target triangle.
+        cx = sw * 0.5 + sin(time_now * 1.7) * sw * 0.12
+        cy = sh * 0.52 + sin(time_now * 3.4) * sh * 0.035
+    } elif (menu_sel == 1) {
+        // Shooter: a cool-colored ship that tracks the mouse.
+        cx = mpos.x
+        cy = sh * 0.82
+        size = 54.0
+        col = float3(0.2, 0.85, 1.0)
+    } else {
+        // Maze: a green compass-like pointer.
+        cy = sh * 0.52
+        size = 78.0
+        ang = time_now * 0.25
+        col = float3(0.3, 1.0, 0.45)
+    }
+    // Keep the one-triangle rule: the pointer is the only geometry, and
+    // occasional scan frames let the selected text/status advance too.
+    if (scan_on && frame % 24 == 0) {
+        trace_stamp()
+    } else {
+        gm_tri(cx, cy, size, ang, col)
+    }
 }
 
 def gm_go_menu {
@@ -303,11 +363,13 @@ def gm_frame(dt : float; mx, my : float; clicked, pulse : bool) {
         var acted = false
         if (gm_menu_up_edge) {
             menu_move(-1)
+            gm_menu_announce()
             gm_menu_up_edge = false
             acted = true
         }
         if (gm_menu_down_edge) {
             menu_move(1)
+            gm_menu_announce()
             gm_menu_down_edge = false
             acted = true
         }
@@ -318,8 +380,11 @@ def gm_frame(dt : float; mx, my : float; clicked, pulse : bool) {
         }
         if (acted == false && clicked) {
             sfx_play("click")
+            let old_sel = menu_sel
             if (menu_click(mpos.x, mpos.y) == 1) {
                 gm_start_selected()
+            } elif (menu_sel != old_sel) {
+                gm_menu_announce()
             }
         }
     } elif (gs == GameState.catching) {
@@ -383,11 +448,7 @@ def gm_frame(dt : float; mx, my : float; clicked, pulse : bool) {
     if (gs == GameState.opening) {
         gm_open_draw()
     } elif (gs == GameState.menu) {
-        if (scan_on) {
-            trace_stamp()
-        } else {
-            gm_tri(float(I3.scr_w()) * 0.5, float(I3.scr_h()) * 0.5, 40.0, time_now, float3(1.0, 1.0, 1.0))
-        }
+        gm_menu_draw()
     } elif (gs == GameState.catching) {
         if (scan_on) {
             trace_stamp()
