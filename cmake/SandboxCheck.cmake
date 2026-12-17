@@ -102,6 +102,15 @@ macro(expect_fail name)
     endwhile()
 endmacro()
 
+# --- host command-line help -------------------------------------------------
+sandbox_run(--help)
+expect_ok("onetri --help" "Usage:" "--help" "-sandbox-run" "-compile-only"
+    "-trusted-chat")
+sandbox_run(-h)
+expect_ok("onetri -h" "OneTri engine host" "-workspace PATH")
+sandbox_run_compat(--help)
+expect_ok("daslang compatibility alias --help" "Usage:" "compatibility alias")
+
 # --- strict run profile -----------------------------------------------------
 file(WRITE "${_scripts}/run_ok.das" [=[
 options gen2

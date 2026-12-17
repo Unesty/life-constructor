@@ -143,7 +143,10 @@ Run a staged or installed copy:
 entry script and runtime data are resolved from the package root.  The
 runtime is fully ImGui-free: game, maze and the chat front-end all draw
 through their own GLFW/OpenGL code, and the staged module set contains no
-ImGui module.
+ImGui module.  `bin/onetri --help` (or `-h`) prints the host option summary
+and exits before resolving or running a script; the sandboxed
+`bin/daslang --help` alias provides the same help.  Arguments intended for
+the script itself go after `--`.
 
 ### Model-script sandbox
 

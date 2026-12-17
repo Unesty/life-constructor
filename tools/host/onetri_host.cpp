@@ -20,14 +20,17 @@
 // The scripts are data for this executable: nothing from the game tree
 // is baked into the binary.
 //
-// Usage: onetri [-script PATH] [-dasroot PATH] [-jit] [-- game args...]
+// Usage: onetri [--help] [-script PATH] [-dasroot PATH] [-jit]
+//               [-- game args...]
 //        daslang script.das [args]       (bin/daslang compatibility alias)
-//   -script PATH   the entry script (default engine/app.das)
+//   -h/--help     print the host option summary and exit
+//   -script PATH  the entry script (default engine/app.das)
 //   -dasroot PATH  compatibility spelling accepted only when PATH is the
 //                  host's own runtime root; arbitrary roots are rejected
 //   -workspace PATH accepted only when PATH is the host's protected project
 //                  root; arbitrary workspaces are rejected
 //   -jit           run the script through the built-in LLVM JIT
+//   -compile-only  compile the entry script without running main()
 //   -sandbox-run/-sandbox-move/-sandbox-engine force a sandbox profile
 //   -trusted-engine/-trusted-chat are accepted only for their exact
 //                  protected entry points; every other path is downgraded
@@ -1020,6 +1023,34 @@ static int run_game ( const std::string &dasroot, const std::string &workspace,
     return 0;
 }
 
+static void print_usage ( const char *prog ) {
+    if (!prog || !*prog) prog = "onetri";
+    std::printf(
+        "OneTri engine host - sandboxed daslang runtime\n"
+        "\n"
+        "Usage:\n"
+        "  %s [options] [-- script-args...]\n"
+        "  %s -script PATH [options] [-- script-args...]\n"
+        "  daslang script.das [script-args...]   (compatibility alias)\n"
+        "\n"
+        "Options:\n"
+        "  -h, --help          Show this help and exit.\n"
+        "  -script PATH        Entry script (default: engine/app.das).\n"
+        "  -dasroot PATH       Accepted only for the host's own runtime root.\n"
+        "  -workspace PATH     Accepted only for the protected project root.\n"
+        "  -jit                Run through LLVM JIT (trusted profiles only).\n"
+        "  -compile-only       Compile the entry script without running main().\n"
+        "  -sandbox-run        Force the strict run sandbox.\n"
+        "  -sandbox-move       Force the move sandbox.\n"
+        "  -sandbox-engine     Force the headless one-triangle engine sandbox.\n"
+        "  -trusted-engine     Allow only protected engine/maze entry points.\n"
+        "  -trusted-chat       Allow only protected chat entry points.\n"
+        "  --                  Pass all following arguments to the script.\n"
+        "\n"
+        "The daslang compatibility alias also accepts -version/--version.\n",
+        prog, prog);
+}
+
 } // namespace onetri_host
 
 int main ( int argc, char **argv ) {
@@ -1051,6 +1082,10 @@ int main ( int argc, char **argv ) {
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         if (!after_dd && a == "--") { after_dd = true; continue; }
+        if (!after_dd && (a == "-h" || a == "--help" || a == "-help")) {
+            onetri_host::print_usage(argv0_base.c_str());
+            return 0;
+        }
         if (!after_dd && a == "-script") {
             if (i + 1 >= argc) { fprintf(stderr, "HOST ERROR: -script needs a value\n"); return 2; }
             script = argv[++i];
