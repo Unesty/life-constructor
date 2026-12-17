@@ -325,7 +325,7 @@ def st_catchplay {
     update_catch(0.016)
     st_eq("catch escape lives2", lives, 0)
     st_eq("catch gameover", gs == GameState.gameover ? 1 : 0, 1)
-    gs = GameState.title
+    gs = GameState.opening
 }
 
 def st_models {
@@ -689,15 +689,10 @@ def st_shmup_e2e {
     vs_register("win", 100, 1000)
     vs_register("shoot", 100, 1000)
     gm_init()
-    st_eq("e2e state0", gs == GameState.title ? 1 : 0, 1)
-    var f = 0
-    while (f < 30) {
-        gm_frame(1.0 / 60.0, 640.0, 400.0, false, false)
-        f++
-    }
-    // click the RIGHT half -> menu (SHOOTER preselected) -> centre
-    // click starts shmup
-    gm_frame(1.0 / 60.0, 900.0, 400.0, true, false)
+    st_eq("e2e boot opening", gs == GameState.opening ? 1 : 0, 1)
+    // This focused shmup regression bypasses the long narrative opening,
+    // then tests the same real menu dispatcher used after its final prompt.
+    gm_start_menu(1)
     st_eq("e2e menu", gs == GameState.menu ? 1 : 0, 1)
     gm_frame(1.0 / 60.0, 640.0, 400.0, true, false)
     st_eq("e2e enter shmup", gs == GameState.shmup ? 1 : 0, 1)
@@ -765,7 +760,7 @@ def st_shmup_e2e {
         // click -> menu (the central hub since ADDENDUM #28)
         gm_frame(1.0 / 60.0, 640.0, 400.0, true, false)
         st_eq("e2e retry", gs == GameState.menu ? 1 : 0, 1)
-        st_eq("e2e title scan", scan_on ? 1 : 0, 1)
+        st_eq("e2e menu scan", scan_on ? 1 : 0, 1)
     }
     // exactly one polygon per frame through the whole flow
     st_eq("e2e polys", I3.poly_tris() == I3.poly_frames() ? 1 : 0, 1)
@@ -776,15 +771,50 @@ def st_shmup_e2e {
     scan_on = false
 }
 
+def st_tri_opening {
+    I3.init(RenderBackend.none)
+    gm_init()
+    st_eq("tri opening boot", gs == GameState.opening ? 1 : 0, 1)
+    st_eq("tri logo phase", tri_phase == TriIntroPhase.start ? 1 : 0, 1)
+    for (i in range(181)) { gm_frame(1.0 / 60.0, 640.0, 400.0, false, false) }
+    st_eq("tri intro 3s", tri_phase == TriIntroPhase.juggling ? 1 : 0, 1)
+    for (i in range(361)) { gm_frame(1.0 / 60.0, 640.0, 400.0, false, false) }
+    st_eq("tri juggling", tri_phase == TriIntroPhase.moving ? 1 : 0, 1)
+    time_now = tri_phase_start + 10.01
+    gm_frame(1.0 / 60.0, 640.0, 400.0, false, false)
+    st_eq("tri moving", tri_phase == TriIntroPhase.talking1 ? 1 : 0, 1)
+    time_now = tri_phase_start + 2.81
+    gm_frame(1.0 / 60.0, 640.0, 400.0, false, false)
+    st_eq("tri talking1", tri_phase == TriIntroPhase.talking2 ? 1 : 0, 1)
+    time_now = tri_phase_start + 8.21
+    gm_frame(1.0 / 60.0, 640.0, 400.0, false, false)
+    st_eq("tri dance", tri_phase == TriIntroPhase.waiting ? 1 : 0, 1)
+    gm_frame(1.0 / 60.0, 640.0, 430.0, true, false)
+    st_eq("tri click purr", tri_phase == TriIntroPhase.purring ? 1 : 0, 1)
+    time_now = tri_phase_start + 2.01
+    gm_frame(1.0 / 60.0, 640.0, 430.0, false, false)
+    st_eq("tri purr done", tri_phase == TriIntroPhase.tank ? 1 : 0, 1)
+    time_now = tri_phase_start + 5.01
+    gm_frame(1.0 / 60.0, 640.0, 430.0, false, false)
+    st_eq("tri thank", tri_phase == TriIntroPhase.letsplay ? 1 : 0, 1)
+    time_now = tri_phase_start + 2.01
+    gm_frame(1.0 / 60.0, 640.0, 430.0, false, false)
+    st_eq("tri tags", tri_phase == TriIntroPhase.tags ? 1 : 0, 1)
+    gm_frame(1.0 / 60.0, 640.0, 400.0, true, false)
+    st_eq("tri menu handoff", gs == GameState.menu ? 1 : 0, 1)
+    st_eq("tri poly invariant", I3.poly_tris() == I3.poly_frames() ? 1 : 0, 1)
+    gm_init()
+    scan_on = false
+}
+
 def st_menu {
-    // ADDENDUM #28: original title -> menu (one option at a time),
-    // UP/DOWN buttons switch the game, the centre starts it, and the
-    // maze is a real embedded game with the same one-triangle rule.
+    // After the tri.das opening's final prompt, the original game menu
+    // remains the hub. UP/DOWN switches games; centre starts one.
     let seed0 = g_seed
     gm_init()
-    st_eq("menu boot title", gs == GameState.title ? 1 : 0, 1)
-    // left half click: menu, CATCH preselected
-    gm_frame(1.0 / 60.0, 300.0, 400.0, true, false)
+    st_eq("menu boot opening", gs == GameState.opening ? 1 : 0, 1)
+    gm_start_menu(0)
+    // CATCH preselected by the opening handoff
     st_eq("menu opens", gs == GameState.menu ? 1 : 0, 1)
     st_eq("menu left sel", menu_sel, 0)
     st_eq("menu scan", scan_on ? 1 : 0, 1)
@@ -857,14 +887,17 @@ def st_menu {
     g_seed = seed0
 }
 
-// R1 across EVERY state, executed: drive gm_frame through title ->
-// catching -> win_cutscene -> theater -> shmup (forced death) ->
-// gameover -> title and require exactly ONE triangle per frame the
+// R1 across EVERY state, executed: drive gm_frame through opening ->
+// menu -> catching -> win_cutscene -> theater -> shmup (forced death) ->
+// gameover -> menu and require exactly ONE triangle per frame the
 // whole way (the 2026-09-12 engine-wide rule: 1 tri / 1 buffer /
 // 1 shader / 1 pass, clear = the only exception).
 def st_poly_all {
     gm_init()
-    var seen_title = 0
+    // Exercise the opening-to-menu handoff without simulating its full
+    // 30-second cinematic in this cross-state polygon regression.
+    gm_open_phase(TriIntroPhase.tags)
+    var seen_opening = 0
     var seen_menu = 0
     var seen_catch = 0
     var seen_win = 0
@@ -881,8 +914,8 @@ def st_poly_all {
     var frame = 0
     while (frame < 9000) {
         clicked = false
-        if (gs == GameState.title) {
-            seen_title = 1
+        if (gs == GameState.opening) {
+            seen_opening = 1
             mx = 100.0
             my = 400.0
             if (frame == 40) { clicked = true }
@@ -932,11 +965,11 @@ def st_poly_all {
         }
         gm_frame(1.0 / 60.0, mx, my, clicked, false)
         frame = frame + 1
-        if (frame > 40 && seen_title + seen_menu + seen_catch + seen_win + seen_theater + seen_shmup + seen_over == 7 && over_clicks > 40) {
+        if (frame > 40 && seen_opening + seen_menu + seen_catch + seen_win + seen_theater + seen_shmup + seen_over == 7 && over_clicks > 40) {
             break
         }
     }
-    st_eq("poly-all states 7", seen_title + seen_menu + seen_catch + seen_win + seen_theater + seen_shmup + seen_over, 7)
+    st_eq("poly-all states 7", seen_opening + seen_menu + seen_catch + seen_win + seen_theater + seen_shmup + seen_over, 7)
     st_eq("poly-all diff", I3.poly_tris() - t_tris - (I3.poly_frames() - t_frames), 0)
 }
 
@@ -2275,6 +2308,7 @@ def st_all : int {
     st_sfx()
     st_space()
     st_space3d()
+    st_tri_opening()
     st_menu()
     st_poly_all()
     // the gm_frame-driven playthrough runs LAST: it draws through the

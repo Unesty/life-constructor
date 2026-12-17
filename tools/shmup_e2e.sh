@@ -4,7 +4,7 @@
 #      entry, say(7), autofire, spawning, autopilot kills, gameover,
 #      retry, 1-polygon discipline)
 #   2) golden shell run: the app loop, fixed mouse at the right half,
-#      clicks at frames 30+60 (title -> menu -> shmup), 1000 frames - the exit STATE line
+#      menu-select=SHOOTER, click at frame 30, 1000 frames - the exit STATE line
 #      is pinned (deterministic: fixed dt + xorshift PRNG)
 # Run from anywhere: bash tools/shmup_e2e.sh
 set -e
@@ -56,7 +56,7 @@ fi
 echo "=== ENGINE EXECUTABLE (the compiled host loads the same scripts) ==="
 HOST="${ONETRI_HOST:-$SDK/bin/onetri}"
 if [ -x "$HOST" ]; then
-    OUT=$("$HOST" -- -backend null -max-frames 1000 -click-frame 30,60 -mouse-x 1279 -mouse-y 400 2>&1) || fail "engine host run crashed"
+    OUT=$("$HOST" -- -backend null -menu -menu-select 1 -max-frames 1000 -click-frame 30 -mouse-x 1279 -mouse-y 400 2>&1) || fail "engine host run crashed"
     echo "$OUT" | grep -q "POLYCHECK tris 1000 frames 1000" || { echo "$OUT" | tail -5; fail "engine host poly discipline"; }
     echo "$OUT" | grep -q "STATE gs=5 score=0 lives=3 kills=0 wave=1 grazes=0 bullets=3 enemies=4" || fail "engine host golden mismatch"
     echo "engine executable: OK (compiled host, byte-identical golden)"
@@ -77,8 +77,8 @@ echo "$OUT" | grep -q "bossbot lives margin 1 (want 1)" || fail "boss passabilit
 echo "selftest: OK ($(echo "$OUT" | grep -c 'SELFTEST .* (want') asserts, boss beaten by the passability bot)"
 
 echo "=== 2/2 golden shell run (1000 frames) ==="
-OUT=$("$BIN" engine/app.das -- -backend null -max-frames 1000 \
-      -click-frame 30,60 -mouse-x 1279 -mouse-y 400 2>&1) || fail "shell run crashed"
+OUT=$("$BIN" engine/app.das -- -backend null -menu -menu-select 1 -max-frames 1000 \
+      -click-frame 30 -mouse-x 1279 -mouse-y 400 2>&1) || fail "shell run crashed"
 echo "$OUT" | grep -q "POLYCHECK tris 1000 frames 1000" || { echo "$OUT"; fail "poly discipline"; }
 GOLD="STATE gs=5 score=0 lives=3 kills=0 wave=1 grazes=0 bullets=3 enemies=4"
 echo "$OUT" | grep -q "$GOLD" || { echo "$OUT"; fail "golden STATE mismatch"; }

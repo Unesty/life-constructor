@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""Render the webverify title screenshot with the REAL GL backend.
+"""Render the webverify opening screenshot with the REAL GL backend.
 
 The wasm runtime used by tools/webverify.js has no window/GL surface in
 Node, so its old `-backend null -shot` path cannot produce pixels (the
-null backend is logic-only by design).  The title raster is therefore
-rendered by the same native engine + Mesa llvmpipe driver as the
-desktop mkverify title shot, through the exact same generated loop.
-This keeps `webverify shot_title` meaningful: the QOI is a real frame
-from engine/app's title state and verify_all compares it pixel-for-
-pixel with verify/shot_title.webp.
+null backend is logic-only by design). The legacy title-named raster is
+therefore rendered by the same native engine + Mesa llvmpipe driver as
+the desktop mkverify shot, through the exact same generated loop. It now
+shows the TRIANGLE mark in GameState.opening; the webverify shot_title
+request remains pixel-compared against verify/shot_title.webp.
 
 Usage: python3 tools/web_title_shot.py OUT.qoi
 """

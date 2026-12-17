@@ -4,7 +4,8 @@ options gc
 // OneTri application shell (desktop): window, frame loop, input, CLI.
 //   daslang engine/app.das -- [-backend gl|null] [-max-frames N]
 //                             [-shot PATH -shot-frame F] [-selftest]
-//                             [-menu] [-click-frame F] [-mouse-x X -mouse-y Y]
+//                             [-menu [-menu-select 0|1|2]]
+//                             [-click-frame F] [-mouse-x X -mouse-y Y]
 //                             [-keys SPACE=FROM-TO]
 //                             [-shot-dir DIR FROM-TO]
 //                             [--null-audio]         (dasAudio flag)
@@ -13,8 +14,8 @@ options gc
 //                             ticks it to the end headless
 // Mouse + keyboard (SPACE = the shooter's pulse, WASD/arrows drive the
 // maze, arrows/Enter drive the menu; in the maze the mouse looks and
-// LMB/RMB walk forward/back). ESC in a game returns to the menu; ESC in
-// the menu quits. -keys holds SPACE over frame ranges (verification,
+// LMB/RMB walk forward/back). ESC in gameplay returns to the menu; ESC in
+// the opening/menu quits. -keys holds SPACE over frame ranges (verification,
 // same convention as maze/app.das).
 // The null backend runs fully headless (no X, no window, no audio
 // device) for verification; -selftest runs pure-logic asserts.
@@ -62,6 +63,7 @@ var g_pulse_frames : array<int>
 var g_selftest    = false
 var g_web_audio   = false
 var g_start_menu  = false
+var g_menu_select = 0
 var g_say_text    = ""
 var g_win : GLFWwindow? = null
 // maze mouse camera: previous cursor position while captured
@@ -158,6 +160,11 @@ def parse_cli {
             g_selftest = true
         } elif (a == "-menu") {
             g_start_menu = true
+        } elif (a == "-menu-select") {
+            if (i + 1 >= na) { panic("APP ERROR: -menu-select needs 0|1|2") }
+            g_menu_select = cli_int(cli_tail[i + 1], "-menu-select")
+            if (g_menu_select < 0 || g_menu_select > 2) { panic("APP ERROR: -menu-select expects 0..2") }
+            i = i + 1
         } elif (a == "--web-audio") {
             g_web_audio = true
         } else {
@@ -176,6 +183,12 @@ def ao_load_all {
     ao_load("theater", "sounds/voice_theater.mp3")
     ao_load("win",     "sounds/voice_win.mp3")
     ao_load("shoot",   "sounds/voice_shoot.wav")
+    // Original tri.das opening audio, restored from the 2022 tree.
+    ao_load("tri_sussy",   "sounds/tri_sussy.mp3")
+    ao_load("tri_dance",   "sounds/tri_dance.mp3")
+    ao_load("tri_thank",   "sounds/tri_thank.mp3")
+    ao_load("tri_purr",    "sounds/tri_purr.mp3")
+    ao_load("tri_letsplay", "sounds/tri_letsplay.mp3")
     if (ao_web == false) {
         sfx_setup_device()   // synthesized one-shots mix on the device
     }
@@ -219,7 +232,7 @@ def gl_loop {
     I3.shot_dir(g_shot_dir, g_shot_dfrom, g_shot_dto)
     gm_init()
     if (g_start_menu) {
-        gm_go_menu()
+        gm_start_menu(g_menu_select)
     }
     var frame    = 0
     var last : double = glfwGetTime()
@@ -292,7 +305,7 @@ def gl_loop {
         // ESC: menu -> quit, any game -> back to the menu
         let esc_now = glfwGetKey(g_win, GLFW_KEY_ESCAPE) == 1
         if (esc_now && g_esc_prev == false) {
-            if (gs == GameState.menu || gs == GameState.title) {
+            if (gs == GameState.menu || gs == GameState.opening) {
                 g_quit = true
             } else {
                 gm_go_menu()
@@ -353,7 +366,7 @@ def null_loop {
     I3.shot_dir(g_shot_dir, g_shot_dfrom, g_shot_dto)
     gm_init()
     if (g_start_menu) {
-        gm_go_menu()
+        gm_start_menu(g_menu_select)
     }
     var frame = 0
     var quit  = false

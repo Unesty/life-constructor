@@ -12,9 +12,10 @@ Desktop and web run the same sources; the web shell is JavaScript only
 The game renders **exactly one triangle per frame** — nothing else, no
 textures, vertex colors only:
 
-- **title / gameover / win**: the triangle *traces* the text pixel by
-  pixel (each pixel of the built-in 3×5 font becomes a pixel quad; the
-  triangle occupies exactly one of its two triangles while scanning it)
+- **opening / gameover / win**: the opening's TRIANGLE mark and the
+  completion text are traced pixel by pixel (each pixel of the built-in
+  3×5 font becomes a pixel quad); during the cinematic the single
+  triangle itself is animated through the 2022 juggling/moving/dancing beats
 - **catch**: the triangle itself slides along an invisible circle (its
   center is far off-screen) from one screen corner to another
 - **theater**: the triangle displays one polygon of the loaded 3D model
@@ -30,7 +31,7 @@ The verification counts submitted polygons and asserts
 
 | state | behavior |
 |---|---|
-| title | the original 2022 scan; click → menu (left half preselects catch, right half shmup) |
+| opening | tri.das opening: a 3-second TRIANGLE mark, juggling → moving → talking/dancing → click the triangle to purr → thank-you → lets-play; restored 2022 audio clips; final click → menu |
 | menu | one game per screen: **CATCH / SHOOTER / FOREST MAZE**; UP/DOWN text buttons (or arrow keys) switch, click the centre / Enter starts, ESC quits |
 | catch | click the triangle mid-flight; 5 lives (the color encodes them); win at 15 catches |
 | win   | click → theater |
@@ -43,6 +44,10 @@ In any game ESC returns to the menu; ESC in the menu quits.
 
 Voice: 7 male TTS lines, one channel — a new line interrupts the
 current one, which resumes (last-in-first-out) when the new one ends.
+The tri.das opening also restores its five original 2022 MP3 cues
+(sussy, dance, thank, purr and lets-play); the emoji title is represented
+by a TRIANGLE pixel-font mark because this renderer supports one flat-color
+triangle and a 3×5 font, not emoji glyphs.
 
 ## Running (desktop)
 
@@ -132,8 +137,8 @@ cmake --build build-vm --target vm_verify
 Run a staged or installed copy:
 
 ```sh
-./run.sh                              # game with title/menu
-./run.sh -menu                        # skip the title; open the main menu
+./run.sh                              # tri.das opening, then menu/game
+./run.sh -menu                        # skip the opening; open the main menu
 ./run.sh -script maze/app.das         # standalone maze (compiled host)
 ./run.sh --chat                       # AI chat (same as ./chat.sh)
 ./chat.sh -- --models                 # list exact model tags on the server
@@ -147,9 +152,10 @@ through their own GLFW/OpenGL code, and the staged module set contains no
 ImGui module.  `bin/onetri --help` (or `-h`) prints the host option summary
 and exits before resolving or running a script; the sandboxed
 `bin/daslang --help` alias provides the same help.  Arguments intended for
-the script itself go after `--`.  To skip the title screen and open the
-game menu directly, run `./run.sh -menu` (equivalent to
-`./bin/onetri -- -menu`).
+the script itself go after `--`. To skip the 2022-style opening and open
+the game menu directly, run `./run.sh -menu` (equivalent to
+`./bin/onetri -- -menu`). `-menu-select 1` opens with SHOOTER selected;
+values 0, 1 and 2 select CATCH, SHOOTER and FOREST MAZE.
 
 ### Model-script sandbox
 

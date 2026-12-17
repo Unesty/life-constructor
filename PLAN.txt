@@ -1743,3 +1743,21 @@ produces a relocatable archive with top-level onetri/. The SDK may be
 auto-downloaded or supplied as a parameter; all SDK/toolchain/temp/install
 paths are configurable. Xvfb/llvmpipe/Node/browser checks remain available
 only through the explicit ONETRI_ENABLE_VM_TESTS / vm_verify switch.
+
+## 2026-12-17 ADDENDUM: restore the tri.das opening on boot
+The current boot state is now the 2022 `tri.das` opening rather than the
+2026 title scan. The flow follows `start` (3 s) -> `juggling` (6 s) ->
+`moving` (10 s) -> `talking1` (2.8 s) -> `talking2` (until 30 s) ->
+`witing` (click the triangle) -> `purring` -> `tank` (5 s) -> `lptags`
+(2 s) -> `tags`. The final `CLICK TO PLAY` prompt opens the existing menu;
+ESC still quits from the opening, and `-menu` remains the direct-menu
+launcher/test shortcut.
+
+The five original 2022 MP3s used by this sequence are restored under
+`sounds/tri_*.mp3` and loaded through the existing audio bridge. Visuals
+are adapted to the 2026 API: there is still exactly one flat-color
+triangle per frame, so the emoji mark is a 3x5-font TRIANGLE trace and the
+legacy multi-vertex colour animation becomes a changing flat fill. The
+focused opening selftest checks stage order, triangle click, menu handoff,
+and POLYCHECK; menu/shmup goldens use `-menu -menu-select 1` to avoid
+waiting through the cinematic.

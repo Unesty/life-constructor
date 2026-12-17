@@ -2,8 +2,8 @@ options gen2
 // ------------------------------------------------------------------------
 // OneTri main menu (ADDENDUM #28).
 //
-// The original title scan is the boot screen; a click on it opens this
-// menu. Exactly ONE option is on screen at a time (the one-polygon
+// The tri.das opening hands off to this menu after its final prompt.
+// Exactly ONE option is on screen at a time (the one-polygon
 // rule applies to the text too: the same traced pixel font renders
 // it). The UP / DOWN text buttons sit at the top and bottom; clicking
 // them (or the arrow keys) moves the selection, clicking the centre

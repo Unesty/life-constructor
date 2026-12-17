@@ -381,8 +381,8 @@ if(ONETRI_BUILD_TESTS)
         COMMAND ${_maze} -- -selftest
         EXPECT "MZTEST RESULT OK")
     onetri_add_portable_check(engine_golden
-        COMMAND ${_main} -- -backend null -max-frames 1000
-                -click-frame 30,60 -mouse-x 1279 -mouse-y 400
+        COMMAND ${_main} -- -backend null -menu -menu-select 1 -max-frames 1000
+                -click-frame 30 -mouse-x 1279 -mouse-y 400
         EXPECT "POLYCHECK tris 1000 frames 1000"
                "STATE gs=5 score=0 lives=3 kills=0 wave=1 grazes=0 bullets=3 enemies=4")
     onetri_add_portable_check(engine_menu

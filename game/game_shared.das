@@ -8,7 +8,7 @@ options gen2
 //     output)
 //   - triangle geometry, screen corners (margin 30; 0 = top-left,
 //     1 = top-right, 2 = bottom-right, 3 = bottom-left)
-//   - the three full-screen scan builders (title / win / gameover)
+//   - the full-screen win/gameover scan builders
 // ------------------------------------------------------------------------
 require math
 require ../engine/api.das
@@ -16,7 +16,7 @@ require ../engine/pixfont.das
 
 // ---- state machine
 enum GameState {
-    title
+    opening
     catching
     win_cutscene
     theater
@@ -26,7 +26,7 @@ enum GameState {
     maze
 }
 
-var gs : GameState = GameState.title
+var gs : GameState = GameState.opening
 var time_now = 0.0
 
 // ---- deterministic PRNG (seed is fixed at 7 - the 2022 pack value)
@@ -80,15 +80,7 @@ def corner_xy(c : int) : float2 {
     return float2(m, m)
 }
 
-// ---- full-screen scans (text and scales as the 2022 build)
-def build_title_scan {
-    build_scan("TRIANGLE", -1, 60, 10, false)
-    build_scan("1 POLYGON ONLY", -1, 180, 5, true)
-    build_scan("LEFT CATCH RIGHT SHOOT", -1, 260, 4, true)
-    build_scan("CLICK TO START", -1, I3.scr_h() - 120, 5, true)
-    scan_cycles = true   // sticky: loops the line until the click
-}
-
+// ---- full-screen scans for completion/retry states
 def build_win_scan(final_score : int) {
     build_scan("YOU WIN", -1, 60, 10, false)
     build_scan("SCORE {final_score}", -1, 200, 5, true)

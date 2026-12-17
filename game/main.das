@@ -5,13 +5,14 @@ options gen2
 // R7, R10; M4 adds the real theater; ADDENDUM #28 adds the game menu
 // and embeds the Forest Maze as a selectable game).
 //
-// Boot: the original 2022 title scan (TRIANGLE / 1 POLYGON ONLY /
-// LEFT CATCH RIGHT SHOOT / CLICK TO START) is unchanged. A click opens
-// the menu; the clicked half preselects CATCH or SHOOTER, so the
-// original split still has meaning. The menu shows one game at a time
-// with UP/DOWN buttons; the centre starts it.
+// Boot: the 2022 tri.das opening (three-second TRIANGLE mark, juggling,
+// moving, talking/dancing, click-to-purr, thank-you and lets-play beats)
+// is adapted to the single-triangle renderer. Its final prompt opens the
+// existing game menu; -menu remains a verification/launcher shortcut.
+// The menu shows one game at a time with UP/DOWN buttons; the centre
+// starts it.
 //
-// States: title -> menu -> catching | shmup | maze, catching ->
+// States: opening -> menu -> catching | shmup | maze, catching ->
 // win_cutscene -> theater, shmup -> gameover -> menu. ESC in a game
 // returns to the menu (ESC in the menu quits); the engine shell calls
 // gm_go_menu() for that.
@@ -47,12 +48,183 @@ var gm_menu_up_edge = false
 var gm_menu_down_edge = false
 var gm_menu_start_edge = false
 
+enum TriIntroPhase {
+    start
+    juggling
+    moving
+    talking1
+    talking2
+    waiting
+    purring
+    tank
+    letsplay
+    tags
+}
+
+var tri_phase = TriIntroPhase.start
+var tri_phase_start = 0.0
+var tri_open_a = float2(300.0, 500.0)
+var tri_open_b = float2(200.0, 600.0)
+var tri_open_c = float2(400.0, 600.0)
+var tri_open_base_a = float2(300.0, 500.0)
+var tri_open_base_b = float2(200.0, 600.0)
+var tri_open_base_c = float2(400.0, 600.0)
+var tri_open_sound = ""
+
 // the idle triangle of a state: centered at (cx, cy), size/angle, flat color
 def gm_tri(cx, cy, sz, ang : float; col : float3) {
     let a = tri_vert(cx, cy, sz, ang, 0)
     let b = tri_vert(cx, cy, sz, ang, 1)
     let c = tri_vert(cx, cy, sz, ang, 2)
     I3.tri(a.x, a.y, b.x, b.y, c.x, c.y, col)
+}
+
+def gm_open_save {
+    tri_open_base_a = tri_open_a
+    tri_open_base_b = tri_open_b
+    tri_open_base_c = tri_open_c
+}
+
+def gm_open_phase(p : TriIntroPhase) {
+    tri_phase = p
+    tri_phase_start = time_now
+    if (p == TriIntroPhase.start) {
+        build_scan("TRIANGLE", -1, 10, 10, false)
+        scan_cycles = false
+    } elif (p == TriIntroPhase.tags) {
+        build_scan("CLICK TO PLAY", -1, I3.scr_h() - 120, 5, true)
+        scan_cycles = true
+    } else {
+        scan_on = false
+    }
+}
+
+def gm_open_request_sound(name : string) {
+    if (key_exists(clips, name)) {
+        vs_request(name)
+        tri_open_sound = name
+    } else {
+        tri_open_sound = ""
+    }
+}
+
+def gm_open_init {
+    let sw = float(I3.scr_w()) / 1280.0
+    let sh = float(I3.scr_h()) / 800.0
+    tri_open_a = float2(300.0 * sw, 500.0 * sh)
+    tri_open_b = float2(200.0 * sw, 600.0 * sh)
+    tri_open_c = float2(400.0 * sw, 600.0 * sh)
+    gm_open_save()
+    gm_open_phase(TriIntroPhase.start)
+}
+
+def gm_open_update(clicked : bool) {
+    let t = time_now
+    let elapsed = time_now - tri_phase_start
+    let sw = float(I3.scr_w()) / 1280.0
+    let sh = float(I3.scr_h()) / 800.0
+    if (tri_phase == TriIntroPhase.start) {
+        if (elapsed >= 3.0) {
+            gm_open_phase(TriIntroPhase.juggling)
+        }
+    } elif (tri_phase == TriIntroPhase.juggling) {
+        // The original's three-vertex juggling motion, expressed as one
+        // triangle (the 2026 renderer intentionally submits one polygon).
+        var seed : uint = uint(abs(sin(t)) * 1000000.0) + 1u
+        let jitter = random_float(seed)
+        tri_open_a.y = tri_open_a.y + sin(t) * ((jitter * 20.0 + 235.0 + tri_open_a.x * 0.5) / 100.0) * sh
+        let swing = abs(sin(elapsed * 1.5))
+        tri_open_b.x = tri_open_b.x + ((600.0 * sw + jitter) - tri_open_b.x) * swing
+        tri_open_a.x = 300.0 * sw + (100.0 * sw - 300.0 * sw) * cos(t)
+        if (elapsed >= 6.0) {
+            gm_open_save()
+            gm_open_phase(TriIntroPhase.moving)
+        }
+    } elif (tri_phase == TriIntroPhase.moving) {
+        let k = elapsed / 10.0
+        tri_open_a.x = tri_open_a.x + (640.0 * sw - tri_open_a.x) * k
+        tri_open_a.y = tri_open_a.y + (100.0 * sh - tri_open_a.y) * k
+        tri_open_b.x = tri_open_b.x + (200.0 * sw - tri_open_b.x) * k
+        tri_open_b.y = tri_open_b.y + (600.0 * sh - tri_open_b.y) * k
+        tri_open_c.x = tri_open_c.x + (1080.0 * sw - tri_open_c.x) * k
+        tri_open_c.y = tri_open_c.y + (600.0 * sh - tri_open_c.y) * k
+        if (elapsed >= 10.0) {
+            gm_open_save()
+            gm_open_phase(TriIntroPhase.talking1)
+            gm_open_request_sound("tri_sussy")
+        }
+    } elif (tri_phase == TriIntroPhase.talking1) {
+        let bounce = sin(t * 15.0) * 100.0 * sh
+        tri_open_a = tri_open_base_a + float2(0.0, bounce)
+        tri_open_b = tri_open_base_b + float2(0.0, -bounce)
+        tri_open_c = tri_open_base_c + float2(0.0, -bounce)
+        if (elapsed >= 2.8) {
+            gm_open_save()
+            gm_open_phase(TriIntroPhase.talking2)
+            gm_open_request_sound("tri_dance")
+        }
+    } elif (tri_phase == TriIntroPhase.talking2) {
+        let d = elapsed > 0.05 ? elapsed : 0.05
+        tri_open_a = tri_open_base_a + float2(cos(t * 100.0) * 10.0 / d, sin(t * 15.0) * 100.0 * sh + cos(t * 90.0) * 10.0 / d)
+        tri_open_b = tri_open_base_b + float2(cos(t * 260.0) * 10.0 / d, -sin(t * 15.0) * 100.0 * sh / d)
+        tri_open_c = tri_open_base_c + float2(cos(t * 187.0) * 10.0 / d, -sin(t * 15.0) * 100.0 * sh + cos(t * 165.0) * 10.0 / d)
+        if (elapsed >= 8.2) {
+            gm_open_save()
+            gm_open_phase(TriIntroPhase.waiting)
+        }
+    } elif (tri_phase == TriIntroPhase.waiting) {
+        tri_open_a = tri_open_base_a
+        tri_open_b = tri_open_base_b
+        tri_open_c = tri_open_base_c
+        if (clicked && tri_intersect(tri_open_a.x, tri_open_a.y, tri_open_b.x, tri_open_b.y, tri_open_c.x, tri_open_c.y, mpos)) {
+            sfx_play("click")
+            gm_open_phase(TriIntroPhase.purring)
+            gm_open_request_sound("tri_purr")
+        }
+    } elif (tri_phase == TriIntroPhase.purring) {
+        tri_open_a = tri_open_base_a
+        tri_open_b = tri_open_base_b
+        tri_open_c = tri_open_base_c
+        if ((tri_open_sound != "" && voice_cur != tri_open_sound) || (tri_open_sound == "" && elapsed >= 2.0) || elapsed >= 12.0) {
+            gm_open_phase(TriIntroPhase.tank)
+            gm_open_request_sound("tri_thank")
+        }
+    } elif (tri_phase == TriIntroPhase.tank) {
+        let k = elapsed / 5.0
+        tri_open_a.x = tri_open_a.x + (640.0 * sw - tri_open_a.x) * k
+        tri_open_a.y = tri_open_a.y + (100.0 * sh - tri_open_a.y) * k
+        tri_open_b.x = tri_open_b.x + (200.0 * sw - tri_open_b.x) * k
+        tri_open_b.y = tri_open_b.y + (600.0 * sh - tri_open_b.y) * k
+        tri_open_c.x = tri_open_c.x + (1080.0 * sw - tri_open_c.x) * k
+        tri_open_c.y = tri_open_c.y + (600.0 * sh - tri_open_c.y) * k
+        if (elapsed >= 5.0) {
+            gm_open_save()
+            gm_open_phase(TriIntroPhase.letsplay)
+            gm_open_request_sound("tri_letsplay")
+        }
+    } elif (tri_phase == TriIntroPhase.letsplay) {
+        tri_open_a.x = tri_open_a.x + sin(sin(t)) * sw
+        tri_open_a.y = tri_open_a.y + cos(cos(t)) * sh
+        if (elapsed >= 2.0) {
+            gm_open_save()
+            gm_open_phase(TriIntroPhase.tags)
+        }
+    } elif (tri_phase == TriIntroPhase.tags && clicked) {
+        sfx_play("click")
+        gm_start_menu(0)
+    }
+}
+
+def gm_open_draw {
+    if ((tri_phase == TriIntroPhase.start || tri_phase == TriIntroPhase.tags) && scan_on) {
+        trace_stamp()
+    } else {
+        var col = float3(1.0, 0.2, 0.2)
+        if (tri_phase == TriIntroPhase.talking2) {
+            col = float3(0.55 + 0.45 * sin(time_now * 2.1), 0.55 + 0.45 * sin(time_now * 2.7), 0.55 + 0.45 * sin(time_now * 3.3))
+        }
+        I3.tri(tri_open_a.x, tri_open_a.y, tri_open_b.x, tri_open_b.y, tri_open_c.x, tri_open_c.y, col)
+    }
 }
 
 def gm_start_menu(sel : int) {
@@ -103,7 +275,7 @@ def gm_start_selected {
 def gm_init {
     frame = 0
     time_now = 0.0
-    gs = GameState.title
+    gs = GameState.opening
     mpos = float2(640.0, 400.0)
     gm_move_fwd = 0.0
     gm_move_side = 0.0
@@ -113,10 +285,11 @@ def gm_init {
     gm_menu_start_edge = false
     menu_sel = 0
     vs_reset()
+    tri_open_sound = ""
     th_init_models()
     theater_trace = false
     theater_pt = 0.0
-    build_title_scan()
+    gm_open_init()
 }
 
 def gm_frame(dt : float; mx, my : float; clicked, pulse : bool) {
@@ -124,14 +297,8 @@ def gm_frame(dt : float; mx, my : float; clicked, pulse : bool) {
     frame = frame + 1
     mpos = float2(mx, my)
     vs_tick(dt)
-    if (gs == GameState.title) {
-        if (clicked) {
-            sfx_play("click")
-            // the original split: left half preselects CATCH, right
-            // half SHOOTER; both lead to the menu first
-            let sel = mpos.x < float(I3.scr_w()) * 0.5 ? 0 : 1
-            gm_start_menu(sel)
-        }
+    if (gs == GameState.opening) {
+        gm_open_update(clicked)
     } elif (gs == GameState.menu) {
         var acted = false
         if (gm_menu_up_edge) {
@@ -213,12 +380,8 @@ def gm_frame(dt : float; mx, my : float; clicked, pulse : bool) {
     if (gs != GameState.maze) {
         th_trace_frame()
     }
-    if (gs == GameState.title) {
-        if (scan_on) {
-            trace_stamp()
-        } else {
-            gm_tri(float(I3.scr_w()) * 0.5, float(I3.scr_h()) * 0.5, 40.0, time_now, float3(1.0, 1.0, 1.0))
-        }
+    if (gs == GameState.opening) {
+        gm_open_draw()
     } elif (gs == GameState.menu) {
         if (scan_on) {
             trace_stamp()
