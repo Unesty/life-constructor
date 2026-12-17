@@ -783,6 +783,7 @@ def st_tri_opening {
     gm_init()
     st_eq("tri opening boot", gs == GameState.opening ? 1 : 0, 1)
     st_eq("tri logo phase", tri_phase == TriIntroPhase.start ? 1 : 0, 1)
+    st_eq("tri start no title text", scan_on ? 1 : 0, 0)
     for (i in range(181)) { gm_frame(1.0 / 60.0, 640.0, 400.0, false, false) }
     st_eq("tri intro 3s", tri_phase == TriIntroPhase.juggling ? 1 : 0, 1)
     for (i in range(361)) { gm_frame(1.0 / 60.0, 640.0, 400.0, false, false) }

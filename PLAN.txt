@@ -1756,8 +1756,9 @@ launcher/test shortcut.
 The five original 2022 MP3s used by this sequence are restored under
 `sounds/tri_*.mp3` and loaded through the existing audio bridge. Visuals
 are adapted to the 2026 API: there is still exactly one flat-color
-triangle per frame, so the emoji mark is a 3x5-font TRIANGLE trace and the
-legacy multi-vertex colour animation becomes a changing flat fill. The
-focused opening selftest checks stage order, triangle click, menu handoff,
+triangle per frame, so the opening begins with the red triangle itself
+(no text/emoji title card); the legacy multi-vertex colour animation
+becomes a changing flat fill. The focused opening selftest checks stage
+order, triangle click, menu handoff,
 and POLYCHECK; menu/shmup goldens use `-menu -menu-select 1` to avoid
 waiting through the cinematic.

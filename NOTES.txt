@@ -8,13 +8,13 @@ verified by execution unless marked otherwise. Terminology revised
 2026-12-17 BOOT FLOW: TRI.DAS OPENING (verified in portable selftests)
 ------------------------------------------------------------------------
 GameState.opening now runs the old `tri.das` sequence before the menu:
-3s TRIANGLE mark, juggling, moving, talking/dancing through t=30s, click
-the triangle to purr, thank/tank, lets-play, then a final click opens the
-menu. Five 2022 MP3s are restored as sounds/tri_*.mp3. The 2026 renderer
-remains one flat-color triangle per frame; the emoji mark uses the pixel
-font. `-menu` bypasses this for launchers/tests; `-menu-select 0|1|2`
-chooses the direct-menu selection. Verified engine selftest and portable
-CTest; see PLAN.txt addendum for exact timings and adaptation notes.
+3s red triangle (no title text), juggling, moving, talking/dancing through
+t=30s, click the triangle to purr, thank/tank, lets-play, then a final
+click opens the menu. Five 2022 MP3s are restored as sounds/tri_*.mp3.
+The 2026 renderer remains one flat-color triangle per frame. `-menu`
+bypasses this for launchers/tests; `-menu-select 0|1|2` chooses the
+direct-menu selection. Verified engine selftest and portable CTest; see
+PLAN.txt addendum for exact timings and adaptation notes.
 
 ------------------------------------------------------------------------
 M3 STATUS: DONE (2026-11-10)

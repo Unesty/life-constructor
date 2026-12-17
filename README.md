@@ -31,7 +31,7 @@ The verification counts submitted polygons and asserts
 
 | state | behavior |
 |---|---|
-| opening | tri.das opening: a 3-second TRIANGLE mark, juggling → moving → talking/dancing → click the triangle to purr → thank-you → lets-play; restored 2022 audio clips; final click → menu |
+| opening | tri.das opening: red triangle on screen from frame one for 3 seconds, then juggling → moving → talking/dancing → click the triangle to purr → thank-you → lets-play; restored 2022 audio clips; final click → menu |
 | menu | one choice at a time with a mode-specific hint: **CATCH** = click the triangle; **SHOOTER** = move the mouse to aim, auto-fire; **FOREST MAZE** = WASD to move, mouse to look. Up/Down or the top/bottom click zones change mode; click the centre or press Enter to start. The selected mode also gets a distinct animated triangle and spoken cue where available. |
 | catch | click the triangle mid-flight; 5 lives (the color encodes them); win at 15 catches |
 | win   | click → theater |
@@ -45,9 +45,8 @@ In any game ESC returns to the menu; ESC in the menu quits.
 Voice: 7 male TTS lines, one channel — a new line interrupts the
 current one, which resumes (last-in-first-out) when the new one ends.
 The tri.das opening also restores its five original 2022 MP3 cues
-(sussy, dance, thank, purr and lets-play); the emoji title is represented
-by a TRIANGLE pixel-font mark because this renderer supports one flat-color
-triangle and a 3×5 font, not emoji glyphs.
+(sussy, dance, thank, purr and lets-play). It starts with the red triangle
+itself; no title text or emoji glyph is shown before the opening animation.
 
 ## Running (desktop)
 

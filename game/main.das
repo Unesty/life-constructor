@@ -5,7 +5,7 @@ options gen2
 // R7, R10; M4 adds the real theater; ADDENDUM #28 adds the game menu
 // and embeds the Forest Maze as a selectable game).
 //
-// Boot: the 2022 tri.das opening (three-second TRIANGLE mark, juggling,
+// Boot: the 2022 tri.das opening (three-second red triangle, juggling,
 // moving, talking/dancing, click-to-purr, thank-you and lets-play beats)
 // is adapted to the single-triangle renderer. Its final prompt opens the
 // existing game menu; -menu remains a verification/launcher shortcut.
@@ -89,7 +89,9 @@ def gm_open_phase(p : TriIntroPhase) {
     tri_phase = p
     tri_phase_start = time_now
     if (p == TriIntroPhase.start) {
-        build_scan("TRIANGLE", -1, 10, 10, false)
+        // The original starts with the red triangle itself, not a title
+        // card. Keep it visible for the full three-second intro beat.
+        scan_on = false
         scan_cycles = false
     } elif (p == TriIntroPhase.tags) {
         build_scan("CLICK TO PLAY", -1, I3.scr_h() - 120, 5, true)
