@@ -85,6 +85,35 @@ ws.onopen = async () => {
       });
     })()`;
 
+    async function measureAspect() {
+      const r = await S('Runtime.evaluate', { expression:
+        `(function () {
+          var f = document.getElementById("framebox") &&
+                  document.getElementById("framebox").firstElementChild;
+          if (!f) return JSON.stringify({ ok: false, why: "no frame" });
+          var fr = f.getBoundingClientRect();
+          var c = f.contentWindow.document.getElementById("canvas").getBoundingClientRect();
+          var want = 1280 / 800;
+          var frRatio = fr.width / Math.max(1, fr.height);
+          var cRatio = c.width / Math.max(1, c.height);
+          return JSON.stringify({
+            ok: Math.abs(frRatio - want) < 0.02 && Math.abs(cRatio - want) < 0.02 &&
+                Math.abs(c.width - fr.width) < 2 && Math.abs(c.height - fr.height) < 2,
+            frame: [fr.width, fr.height], canvas: [c.width, c.height],
+            frameRatio: frRatio, canvasRatio: cRatio
+          });
+        })()`, returnByValue: true });
+      return JSON.parse((r.result && r.result.value) || '{"ok":false}');
+    }
+    // Resize the actual browser viewport and prove the letterboxed frame
+    // and its canvas keep the 1280x800 aspect instead of stretching.
+    async function aspectAfterResize() {
+      await S('Emulation.setDeviceMetricsOverride',
+              { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+      await sleep(500);
+      return measureAspect();
+    }
+
     if (mode === 'playshot') {
       // Real input: wait for the runtime to become ready, then click the
       // actual Play button. This covers the normal (no ?auto) user path,
@@ -151,6 +180,7 @@ ws.onopen = async () => {
         fs.writeFileSync(png, Buffer.from(b64, 'base64'));
         const ctx = await S('Runtime.evaluate', { expression: contextExpr, returnByValue: true });
         const c = JSON.parse(ctx.result.value);
+        const aspect = await aspectAfterResize();
         console.log('CDP-RESULT ' + JSON.stringify({ png,
           console: textValue.slice(-600),
           poly: textValue.includes('POLYCHECK tris 600 frames 600'),
@@ -159,7 +189,7 @@ ws.onopen = async () => {
           jspi: c.jspi,
           ao: c.ao,
           buttons: c.buttons,
-          wasmRequests }));
+          wasmRequests, aspect }));
         process.exit(textValue.includes('POLYCHECK tris 600 frames 600') ? 0 : 1);
       } catch (e) {
         console.log('CDP-ERR ' + e.message);
@@ -182,13 +212,14 @@ ws.onopen = async () => {
     const lines = text.split('\n').filter((l) => l.includes(' (want ')).length;
     const ctx = await S('Runtime.evaluate', { expression: contextExpr, returnByValue: true });
     const c = JSON.parse(ctx.result.value);
+    const aspect = await aspectAfterResize();
     console.log('CDP-RESULT ' + JSON.stringify({ found: text.includes(want),
       assertions: lines, text: text,
       isolated: c.isolated,
       sab: c.sab,
       jspi: c.jspi,
       buttons: c.buttons,
-      wasmRequests }));
+      wasmRequests, aspect }));
     process.exit(text.includes(want) ? 0 : 1);
   } catch (e) {
     console.error('CDP error:', e.message);

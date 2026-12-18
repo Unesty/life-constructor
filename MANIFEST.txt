@@ -149,8 +149,8 @@ e069e91f1003bbccb6c8dc948eddc284a87070fe7bafd4e5ac6ec1257be4619c       4590  too
 4e3be1e10344296a8f4edfb368da22017cc179e15184e8ddd40c3ec2afe835f3       3148  tools/tts_e2e.sh
 e4742445e9b2d9e2da0153226b1e4f89dd1f9e9aaddd04db0aab0e4ba39c4bd5      11405  tools/verify_all.sh
 fc61138924c49a75587138724c5b9f3c0187e106c0608983480ef25b8cf8f325       2191  tools/web_title_shot.py
-62ddf5079af6c0ec7a6e81a41967e19a62f97f12d5be68b8e6cc192361b62cf3       8444  tools/webrun_cdp.mjs
-3ffad53eebe4ce69996f4086c95b9f033de1fac498cb1bfd429f0fe7c9eed00b       7469  tools/webrun_chrome.py
+1d0b65deeed6cecae26e649557dfb768f7671fe2c54bb278d74138b79bf61f41      10008  tools/webrun_cdp.mjs
+d7c141078d76d7dccc0ab10f479486806fb93e987ed8ef596a7fa0eab2d982a9       7614  tools/webrun_chrome.py
 a9338a4f070d7d9e47be31af4dc143c082b786d272a8e1bdca0c8fa348a53214       9357  tools/webverify.js
 a73daa422285772ec7372f3bae65df3df9ecb7d3bfb439ac2f808a530c4d93da    2464672  onetri/bin/onetri
 a73daa422285772ec7372f3bae65df3df9ecb7d3bfb439ac2f808a530c4d93da    2464672  onetri/bin/daslang

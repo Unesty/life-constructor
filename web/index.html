@@ -41,8 +41,11 @@
     #fps { margin-left: auto; color: #6ec06e; }
     #stage { display: flex; gap: 0; align-items: flex-start; }
     #framebox { flex: 1 1 auto; min-width: 0; position: relative; background: #000;
-                border-right: 1px solid #26262e; min-height: 480px; }
-    #framebox iframe { display: block; width: 100%; height: 82vh; border: 0; background: #000; }
+                border-right: 1px solid #26262e; height: 82vh;
+                display: flex; align-items: center; justify-content: center;
+                overflow: hidden; }
+    #framebox iframe { display: block; width: 100%; height: 100%; border: 0;
+                       background: #000; flex: 0 0 auto; }
     #console { flex: 0 0 420px; max-width: 44vw; padding: 8px 12px; overflow: auto;
                height: 82vh; box-sizing: border-box; white-space: pre-wrap; }
     #console .err { color: #ff7a7a; }
@@ -73,6 +76,7 @@
     "use strict";
 
     var frame = null;          // iframe element
+    var frameAspect = 1280 / 800;  // updated by the frame's canvas-visible
     var ready = false;         // frame reported "ready" (wasm live)
     var frameUsed = false;     // a frame runs exactly one program
     var pendingFiles = null;   // run payload waiting for the frame
@@ -228,6 +232,28 @@
     }
 
     // ---- frame lifecycle --------------------------------------------------
+    // Letterbox the game inside the available stage. The drawing buffer is
+    // fixed at 1280x800, so the frame must keep that aspect: stretching the
+    // canvas to an arbitrary framebox is what made a resized window distort.
+    function fitFrame() {
+        var box = document.getElementById("framebox");
+        if (!box || !frame) return;
+        var maxW = Math.max(1, box.clientWidth);
+        var maxH = Math.max(1, Math.floor(window.innerHeight * 0.82));
+        var w = maxW;
+        var h = Math.round(w / frameAspect);
+        if (h > maxH) {
+            h = maxH;
+            w = Math.round(h * frameAspect);
+        }
+        frame.style.width = w + "px";
+        frame.style.height = h + "px";
+    }
+    window.addEventListener("resize", fitFrame);
+    if (window.ResizeObserver) {
+        new ResizeObserver(fitFrame).observe(document.getElementById("framebox"));
+    }
+
     function spawnFrame() {
         destroyFrame();
         ready = false;
@@ -238,6 +264,7 @@
         frame = document.createElement("iframe");
         frame.src = "run-frame.html";
         document.getElementById("framebox").appendChild(frame);
+        fitFrame();
         status("loading runtime…");
     }
     function destroyFrame() {
@@ -290,6 +317,12 @@
                 if (frame) frame.contentWindow.postMessage({ type: "wasm-module", error: msg },
                                                            window.location.origin);
             });
+            break;
+        case "canvas-visible":
+            if (m.width > 0 && m.height > 0) {
+                frameAspect = m.width / m.height;
+                fitFrame();
+            }
             break;
         case "ready":
             ready = true;

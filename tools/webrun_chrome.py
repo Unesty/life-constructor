@@ -95,10 +95,13 @@ def main():
         if os.environ.get("E2E_DOC"):
             shell_ok = True
         else:
-            shell_ok = result.get("buttons") is True and result.get("wasmRequests") == 1
+            aspect = result.get("aspect") or {}
+            shell_ok = (result.get("buttons") is True
+                        and result.get("wasmRequests") == 1
+                        and aspect.get("ok") is True)
             if not shell_ok:
-                print("SHELL CONTRACT VIOLATED: buttons=%r wasmRequests=%r"
-                      % (result.get("buttons"), result.get("wasmRequests")))
+                print("SHELL CONTRACT VIOLATED: buttons=%r wasmRequests=%r aspect=%r"
+                      % (result.get("buttons"), result.get("wasmRequests"), aspect))
         if not sab_ok:
             print("NO-SAB CONTRACT VIOLATED: crossOriginIsolated=%r, "
                   "SharedArrayBuffer=%r, JSPI=%r"
