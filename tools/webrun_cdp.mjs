@@ -5,7 +5,8 @@
 // playshot it waits a few real seconds and captures the viewport PNG.
 //
 // usage: node webrun_cdp.mjs <ws-url> <mode> <outdir>
-//   mode: selftest | smoke | playshot
+//   mode: selftest | smoke | playshot | plain
+//   plain is the real user path: no query string, no clicks, automatic start
 // prints "CDP-RESULT <json>" on completion.
 'use strict';
 import fs from 'fs';
@@ -20,6 +21,7 @@ const URL_ = {
   selftest: 'http://127.0.0.1:8123' + BASE + '?auto=selftest',
   smoke: 'http://127.0.0.1:8123' + BASE + '?auto=smoke',
   playshot: 'http://127.0.0.1:8123' + BASE + playUrl,
+  plain: 'http://127.0.0.1:8123' + BASE,
 }[mode];
 if (!wsUrl || !URL_) { console.error('bad args'); process.exit(2); }
 
@@ -81,7 +83,21 @@ ws.onopen = async () => {
         sab: typeof w.SharedArrayBuffer,
         jspi: w.__JSPI === true,
         ao: w.__ao ? w.__ao.loaded : -1,
-        buttons: window.__buttonsEnabledAtReady === true
+        buttons: window.__buttonsEnabledAtReady === true,
+        autoStarted: window.__autoStarted === true,
+        debugVisible: (function () {
+          function visible(el) {
+            if (!el) return false;
+            var st = getComputedStyle(el);
+            var r = el.getBoundingClientRect();
+            return st.display !== "none" && st.visibility !== "hidden" &&
+                   r.width > 1 && r.height > 1 && r.right > 0 && r.left < innerWidth &&
+                   r.bottom > 0 && r.top < innerHeight;
+          }
+          return visible(document.getElementById("hud")) ||
+                 visible(document.getElementById("console")) ||
+                 visible(document.getElementById("errors"));
+        })()
       });
     })()`;
 
@@ -114,19 +130,20 @@ ws.onopen = async () => {
       return measureAspect();
     }
 
-    if (mode === 'playshot') {
-      // Real input: wait for the runtime to become ready, then click the
-      // actual Play button. This covers the normal (no ?auto) user path,
-      // including the button gate and browser -> GLFW -> game input.
-      if (process.env.E2E_CLICK === '1') {
+    if (mode === 'playshot' || mode === 'plain') {
+      // The fullscreen page starts by itself. Wait for that, then deliver a
+      // real click to the game canvas (also unlocks Web Audio in a browser).
+      // The plain mode deliberately never clicks: it proves automatic start.
+      if (mode === 'playshot' && process.env.E2E_CLICK === '1') {
         let clicked = false;
         const clickDeadline = Date.now() + 180000;
         while (Date.now() < clickDeadline && !clicked) {
           const rect = await S('Runtime.evaluate', { expression:
             `(function () {
-              const b = document.getElementById("bPlay");
-              if (!b || b.disabled) return "";
-              const r = b.getBoundingClientRect();
+              var f = document.getElementById("framebox") &&
+                      document.getElementById("framebox").firstElementChild;
+              if (!f || window.__autoStarted !== true) return "";
+              const r = f.getBoundingClientRect();
               return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
             })()`, returnByValue: true });
           if (rect.result && rect.result.value) {
@@ -142,19 +159,24 @@ ws.onopen = async () => {
           }
         }
         if (!clicked) {
-          console.log('CDP-ERR Play never became enabled');
+          console.log('CDP-ERR game never auto-started');
           process.exit(1);
         }
       }
       // Let the game boot and render. The frame grabs a lossless PNG of
-      // the real framebuffer at draw call 480; POLYCHECK prints at 600.
+      // the real framebuffer at draw call 480; the bounded play mode prints
+      // POLYCHECK at 600. A plain unbounded page has no POLYCHECK, so it
+      // completes as soon as the auto-started canvas has produced a frame.
       const deadline = Date.now() + 180000;
-      let textValue = '', shot = '';
+      let textValue = '', shot = '', auto = false;
       while (Date.now() < deadline) {
         await sleep(2000);
         const text = await S('Runtime.evaluate',
-          { expression: 'document.getElementById("console").innerText', returnByValue: true });
+          { expression: 'document.getElementById("console").textContent', returnByValue: true });
         textValue = (text.result && text.result.value) || '';
+        const a = await S('Runtime.evaluate',
+          { expression: 'window.__autoStarted === true', returnByValue: true });
+        auto = !!(a.result && a.result.value);
         if (!shot) {
           const r = await S('Runtime.evaluate', { expression:
             `(function(){
@@ -167,9 +189,15 @@ ws.onopen = async () => {
             returnByValue: true });
           shot = (r.result && r.result.value) || '';
         }
-        if (textValue.includes('POLYCHECK tris 600 frames 600') && shot) break;
+        if (mode === 'plain') {
+          if (auto && shot) break;
+        } else if (textValue.includes('POLYCHECK tris 600 frames 600') && shot) break;
         if (textValue.includes('[aborted]') || textValue.includes('[play failed]')) break;
       }
+      const runOk = mode === 'plain'
+        ? (auto && shot.startsWith('data:image/png') &&
+           !textValue.includes('[aborted]') && !textValue.includes('[play failed]'))
+        : textValue.includes('POLYCHECK tris 600 frames 600');
       try {
         if (!shot.startsWith('data:image/png')) {
           console.log('CDP-ERR bad shot: ' + String(shot).slice(0, 80));
@@ -180,17 +208,41 @@ ws.onopen = async () => {
         fs.writeFileSync(png, Buffer.from(b64, 'base64'));
         const ctx = await S('Runtime.evaluate', { expression: contextExpr, returnByValue: true });
         const c = JSON.parse(ctx.result.value);
+        let errorVisible = null;
+        if (process.env.E2E_ERROR_PROBE === '1') {
+          // Prove the normal page has no output, then inject one failure into
+          // the game frame: only that failure may become visible.
+          await S('Runtime.evaluate', { expression:
+            `(function () {
+              const f = document.getElementById("framebox").firstElementChild;
+              f.contentWindow.dispatchEvent(new ErrorEvent("error", {
+                message: "deliberate error-output probe"
+              }));
+            })()` });
+          await sleep(500);
+          const ep = await S('Runtime.evaluate', { expression:
+            `(function () {
+              const e = document.getElementById("errors");
+              return !!e && getComputedStyle(e).display !== "none" &&
+                     e.textContent.includes("deliberate error-output probe");
+            })()`, returnByValue: true });
+          errorVisible = !!(ep.result && ep.result.value);
+        }
         const aspect = await aspectAfterResize();
         console.log('CDP-RESULT ' + JSON.stringify({ png,
           console: textValue.slice(-600),
+          found: runOk,
+          errorVisible,
           poly: textValue.includes('POLYCHECK tris 600 frames 600'),
           isolated: c.isolated,
           sab: c.sab,
           jspi: c.jspi,
           ao: c.ao,
           buttons: c.buttons,
+          autoStarted: c.autoStarted,
+          debugVisible: c.debugVisible,
           wasmRequests, aspect }));
-        process.exit(textValue.includes('POLYCHECK tris 600 frames 600') ? 0 : 1);
+        process.exit(runOk ? 0 : 1);
       } catch (e) {
         console.log('CDP-ERR ' + e.message);
         process.exit(1);
@@ -204,7 +256,7 @@ ws.onopen = async () => {
     while (Date.now() < deadline) {
       await sleep(2000);
       const r = await S('Runtime.evaluate',
-        { expression: 'document.getElementById("console").innerText', returnByValue: true });
+        { expression: 'document.getElementById("console").textContent', returnByValue: true });
       text = (r.result && r.result.value) || '';
       if (text.includes(want) || text.includes('[aborted]') ||
           text.includes('exited with code')) break;
@@ -219,6 +271,8 @@ ws.onopen = async () => {
       sab: c.sab,
       jspi: c.jspi,
       buttons: c.buttons,
+      autoStarted: c.autoStarted,
+      debugVisible: c.debugVisible,
       wasmRequests, aspect }));
     process.exit(text.includes(want) ? 0 : 1);
   } catch (e) {

@@ -15,10 +15,11 @@
   Sources and data files are fetched from this site and written into the
   frame's MEMFS; the program itself is invoked as
 
-      engine/app.das -- -selftest        (self-test button)
-      engine/app.das                     (play: GL backend on the canvas)
+      engine/app.das -- -selftest        (automation self-test)
+      engine/app.das                     (normal page load: GL canvas)
 
-  The frame reports stdout/stderr/exit/fps back; the output pane shows them.
+  The frame reports stdout/stderr/exit/fps back. The normal page is just
+  the fullscreen game canvas; output is shown only when something fails.
 
   Serving: any static file server, with NO cross-origin isolation. The
   runtime's wasm memory is patched to non-shared and the pthread pool is
@@ -27,49 +28,45 @@
   JSPI; file:// does not work because the shell fetches its assets.
 -->
 <style>
-    html, body { margin: 0; padding: 0; background: #101014; color: #d8dce4;
-                 font: 14px/1.45 monospace; height: 100%; }
-    header { padding: 10px 14px; border-bottom: 1px solid #26262e; }
-    header h1 { font-size: 16px; margin: 0 0 2px 0; color: #f0c040; }
-    header p { margin: 0; color: #8a8f9a; font-size: 12px; }
-    #bar { padding: 8px 14px; display: flex; gap: 10px; align-items: center;
-           border-bottom: 1px solid #26262e; flex-wrap: wrap; }
-    button { background: #26262e; color: #d8dce4; border: 1px solid #3a3a46;
-             padding: 7px 16px; font: inherit; cursor: pointer; border-radius: 4px; }
-    button:hover { background: #33333e; }
-    button:disabled { opacity: 0.4; cursor: default; }
-    #fps { margin-left: auto; color: #6ec06e; }
-    #stage { display: flex; gap: 0; align-items: flex-start; }
-    #framebox { flex: 1 1 auto; min-width: 0; position: relative; background: #000;
-                border-right: 1px solid #26262e; height: 82vh;
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%;
+                 background: #000; overflow: hidden; }
+    /* The game is the whole page. No header, toolbar, status line or log is
+       shown during normal loading and play. */
+    #stage { position: fixed; inset: 0; width: 100vw; height: 100vh; }
+    #framebox { position: absolute; inset: 0; background: #000;
                 display: flex; align-items: center; justify-content: center;
                 overflow: hidden; }
     #framebox iframe { display: block; width: 100%; height: 100%; border: 0;
                        background: #000; flex: 0 0 auto; }
-    #console { flex: 0 0 420px; max-width: 44vw; padding: 8px 12px; overflow: auto;
-               height: 82vh; box-sizing: border-box; white-space: pre-wrap; }
-    #console .err { color: #ff7a7a; }
-    #console .ok  { color: #6ec06e; }
-    #console .dim { color: #6a7078; }
+    /* Automation hooks only; never visible to a visitor. */
+    #hud { display: none; }
+    #console { position: fixed; left: -10000px; top: 0; width: 1000px;
+               height: 1000px; overflow: hidden; white-space: pre-wrap; }
+    /* Errors are the only output that becomes visible. */
+    #errors { display: none; position: fixed; z-index: 10; left: 12px;
+              right: 12px; bottom: 12px; max-height: 45vh; overflow: auto;
+              box-sizing: border-box; padding: 10px 12px;
+              background: rgba(24, 0, 0, .94); color: #ff9a9a;
+              border: 1px solid #7a3030; border-radius: 4px;
+              font: 12px/1.45 monospace; white-space: pre-wrap; }
+    body.failed #errors { display: block; }
 </style>
 </head>
 <body>
-<header>
-    <h1>OneTri — one polygon, whole game</h1>
-    <p>daslang v0.6.5 compiled to WebAssembly · the same engine sources as the
-       desktop build · nothing here is JavaScript game code — JS is only the shell</p>
-</header>
-<div id="bar">
-    <button id="bTest" disabled>Run self-test</button>
-    <button id="bPlay" disabled>Play (click first — audio unlock)</button>
-    <button id="bStop" disabled>Stop</button>
-    <span id="status" class="dim"></span>
-    <span id="fps"></span>
-</div>
 <div id="stage">
     <div id="framebox"></div>
-    <div id="console"></div>
 </div>
+<!-- Automation hooks. The page is a fullscreen canvas; these stay hidden
+     and exist so the wasm/browser regression can drive the same program. -->
+<div id="hud" hidden>
+    <button id="bTest" disabled>Run self-test</button>
+    <button id="bPlay" disabled>Play</button>
+    <button id="bStop" disabled>Stop</button>
+    <span id="status"></span>
+    <span id="fps"></span>
+</div>
+<div id="console" aria-hidden="true"></div>
+<div id="errors" role="alert" aria-live="assertive"></div>
 <script src="wasm-gate.js"></script>
 <script>
 (function () {
@@ -86,13 +83,21 @@
     var statusEl = document.getElementById("status");
     var fpsEl = document.getElementById("fps");
     var out = document.getElementById("console");
+    var errOut = document.getElementById("errors");
 
+    function showError(text) {
+        var d = document.createElement("div");
+        d.textContent = text;
+        errOut.appendChild(d);
+        document.body.classList.add("failed");
+    }
     function line(text, cls) {
         var d = document.createElement("div");
         if (cls) d.className = cls;
         d.textContent = text;
         out.appendChild(d);
         out.scrollTop = out.scrollHeight;
+        if (cls === "err") showError(text);
     }
     function status(t) { statusEl.textContent = t || ""; }
 
@@ -239,7 +244,7 @@
         var box = document.getElementById("framebox");
         if (!box || !frame) return;
         var maxW = Math.max(1, box.clientWidth);
-        var maxH = Math.max(1, Math.floor(window.innerHeight * 0.82));
+        var maxH = Math.max(1, Math.floor(window.innerHeight));
         var w = maxW;
         var h = Math.round(w / frameAspect);
         if (h > maxH) {
@@ -326,6 +331,7 @@
             break;
         case "ready":
             ready = true;
+            try { if (frame && frame.contentWindow) frame.contentWindow.focus(); } catch (e) {}
             bTest.disabled = false;
             bPlay.disabled = false;
             window.__buttonsEnabledAtReady = true;
@@ -336,13 +342,8 @@
                 bPlay.disabled = true;
                 bStop.disabled = false;
             } else {
-                status("runtime ready — choose Play or self-test");
-                // Warm the asset cache without competing with the runtime
-                // download; runProgram shares this promise when clicked.
-                if (window.requestIdleCallback) {
-                    requestIdleCallback(function () { getFiles().catch(function () {}); },
-                                        { timeout: 2000 });
-                }
+                status("runtime ready");
+                startRequestedMode();
             }
             break;
         case "stdout": line(m.text); break;
@@ -371,9 +372,31 @@
         line("[self-test: engine/app.das -- -selftest]", "dim");
         runProgram(["engine/app.das", "--", "-selftest"]);
     });
-    // ?e2e=1 keeps the real Play button but bounds the run at 600 frames so
-    // the browser regression can assert POLYCHECK through an actual click.
-    var e2eBounded = new URLSearchParams(location.search).get("e2e") === "1";
+    // ?e2e=1 runs the same game but bounds it at 600 frames so the browser
+    // regression can assert POLYCHECK.
+    var params = new URLSearchParams(location.search);
+    var e2eBounded = params.get("e2e") === "1";
+    var autoMode = params.get("auto");
+    var requestedStarted = false;
+    function startRequestedMode() {
+        if (requestedStarted) return;
+        requestedStarted = true;
+        window.__autoStarted = true;
+        if (autoMode === "selftest") {
+            runProgram(["engine/app.das", "--", "-selftest"]);
+        } else if (autoMode === "smoke") {
+            runProgram(["engine/app.das", "--", "-backend", "null",
+                        "-max-frames", "60", "-click-frame", "20",
+                        "-mouse-x", "300", "-mouse-y", "400"]);
+        } else if (autoMode === "play" || e2eBounded) {
+            // bounded run for headless verification
+            runProgram(["engine/app.das", "--", "--web-audio", "-max-frames", "600"]);
+        } else {
+            // Normal page load: start the game immediately, no button or
+            // permission step. Audio unlocks on the first user gesture.
+            runProgram(["engine/app.das", "--", "--web-audio"]);
+        }
+    }
     bPlay.addEventListener("click", function () {
         out.textContent = "";
         line("[play: engine/app.das — GL backend on the canvas, no SharedArrayBuffer]", "dim");
@@ -401,25 +424,13 @@
     }
     spawnFrame();
 
-    // ?auto=selftest|smoke|play - run without a click (headless verification)
-    var auto = new URLSearchParams(location.search).get("auto");
-    if (auto) {
-        var watch = setInterval(function () {
-            if (!ready) return;
-            clearInterval(watch);
-            if (auto === "selftest") {
-                runProgram(["engine/app.das", "--", "-selftest"]);
-            } else if (auto === "smoke") {
-                runProgram(["engine/app.das", "--", "-backend", "null",
-                            "-max-frames", "60", "-click-frame", "20",
-                            "-mouse-x", "300", "-mouse-y", "400"]);
-            } else if (auto === "play") {
-                // bounded run: 10 seconds, then POLYCHECK - the headless
-                // E2E asserts on it; the Play button itself runs unbounded
-                runProgram(["engine/app.das", "--", "--web-audio", "-max-frames", "600"]);
-            }
-        }, 200);
-    }
+    // Errors that escape the frame/message handlers should still be visible.
+    window.addEventListener("error", function (e) {
+        showError(String((e && e.message) || e));
+    });
+    window.addEventListener("unhandledrejection", function (e) {
+        showError(String((e && e.reason && (e.reason.message || e.reason)) || e.reason || e));
+    });
 })();
 </script>
 </body>

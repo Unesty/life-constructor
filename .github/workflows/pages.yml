@@ -84,6 +84,17 @@ jobs:
           python3 tools/webrun_chrome.py selftest
           python3 tools/webrun_chrome.py playshot
 
+      - name: Verify the normal page is a quiet fullscreen canvas
+        # No query string and no click: the game must start on its own with
+        # no debug/status output and no permission step. After that check
+        # an error is injected into the game frame and must be the only
+        # thing that becomes visible.
+        env:
+          CHROMIUM: ${{ steps.chrome.outputs.chrome-path }}
+          NODE: node
+          E2E_ERROR_PROBE: '1'
+        run: python3 tools/webrun_chrome.py plain
+
       - name: Disable Jekyll processing
         run: touch web/.nojekyll
 

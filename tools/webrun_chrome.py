@@ -14,8 +14,10 @@
 #   playshot  - ?auto=play     -> viewport screenshot of the running game,
 #               converted to lossless WebP (the chromium PNG is an
 #               intermediate and is deleted; policy V6)
+#   plain     - no query/click -> normal user load must start by itself with
+#               no visible debug/error output and a rendered canvas
 #
-# Usage: python3 tools/webrun_chrome.py selftest|smoke|playshot
+# Usage: python3 tools/webrun_chrome.py selftest|smoke|playshot|plain
 import functools, hashlib, http.server, json, os, subprocess, sys, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -43,8 +45,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 def main():
     what = sys.argv[1] if len(sys.argv) > 1 else ""
-    if what not in ("selftest", "smoke", "playshot"):
-        print("usage: webrun_chrome.py selftest|smoke|playshot")
+    if what not in ("selftest", "smoke", "playshot", "plain"):
+        print("usage: webrun_chrome.py selftest|smoke|playshot|plain")
         return 2
     serve_dir = os.environ.get("E2E_SERVE_DIR", WEB)
     srv = http.server.ThreadingHTTPServer(
@@ -89,24 +91,37 @@ def main():
         jspi_ok = result.get("jspi") is True
         sab_ok = (result.get("sab") == "undefined"
                   and result.get("isolated") is False and jspi_ok)
-        # The site must also boot into a usable page: both run buttons become
-        # enabled, and the wasm is fetched/compiled exactly once. The
-        # single-file document has no network runtime and is checked elsewhere.
+        # The site must also boot into a usable page: it starts by itself,
+        # keeps debug/status UI hidden, and fetches/compiles the wasm exactly
+        # once. The single-file document has no network runtime and is checked
+        # elsewhere.
         if os.environ.get("E2E_DOC"):
             shell_ok = True
         else:
             aspect = result.get("aspect") or {}
-            shell_ok = (result.get("buttons") is True
+            shell_ok = (result.get("autoStarted") is True
+                        and result.get("buttons") is True
+                        and result.get("debugVisible") is False
                         and result.get("wasmRequests") == 1
                         and aspect.get("ok") is True)
             if not shell_ok:
-                print("SHELL CONTRACT VIOLATED: buttons=%r wasmRequests=%r aspect=%r"
-                      % (result.get("buttons"), result.get("wasmRequests"), aspect))
+                print("SHELL CONTRACT VIOLATED: autoStarted=%r buttons=%r "
+                      "debugVisible=%r wasmRequests=%r aspect=%r"
+                      % (result.get("autoStarted"), result.get("buttons"),
+                         result.get("debugVisible"), result.get("wasmRequests"),
+                         aspect))
+        if os.environ.get("E2E_ERROR_PROBE") == "1":
+            error_ok = result.get("errorVisible") is True
+            if not error_ok:
+                print("ERROR OUTPUT CONTRACT VIOLATED: the injected error "
+                      "did not become visible")
+        else:
+            error_ok = True
         if not sab_ok:
             print("NO-SAB CONTRACT VIOLATED: crossOriginIsolated=%r, "
                   "SharedArrayBuffer=%r, JSPI=%r"
                   % (result.get("isolated"), result.get("sab"), result.get("jspi")))
-        if what == "playshot":
+        if what in ("playshot", "plain"):
             png = result["png"]
             from PIL import Image
             im = Image.open(png).convert("RGB")
@@ -131,13 +146,15 @@ def main():
                 print("AUDIO CONTRACT VIOLATED: %r of 13 clips reached the page"
                       % result.get("ao"))
             ok = (im.size == (1280, 800) and nonblack > 50
-                  and result.get("poly") is True and audio_ok and sab_ok and shell_ok)
+                  and result.get("found") is True
+                  and (what == "plain" or result.get("poly") is True)
+                  and audio_ok and sab_ok and shell_ok and error_ok)
         else:
             print("browser console: %d assertion lines, wanted text found: %s"
                   % (result.get("assertions", 0), result.get("found")))
             if not result.get("found"):
                 print((result.get("text") or "")[-800:])
-            ok = bool(result.get("found")) and sab_ok and shell_ok
+            ok = bool(result.get("found")) and sab_ok and shell_ok and error_ok
         if os.environ.get("E2E_DOC"):
             expected = "/" + os.environ["E2E_DOC"]
             extra = sorted(set(r.split("?")[0] for r in REQUESTS if r.split("?")[0] != expected))

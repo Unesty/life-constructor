@@ -525,6 +525,10 @@ system, and invokes the program as `engine/app.das` — no JavaScript game
 code anywhere, JS is only the shell. Browsers from 2025 on (Chrome 137+,
 Firefox 131+, Safari 18.4+; the wasm gate checks exnref + SIMD).
 
+The page is a fullscreen game canvas: it starts on its own without a
+Play button or a permission prompt, shows no status/debug output while
+loading and running, and only displays output if something fails.
+
 **No SharedArrayBuffer is required.** `tools/mkweb.py` applies
 `tools/runtime_patch.py` to the pinned runtime: the wasm memory import
 loses its shared flag, the glue allocates ordinary memory, the pthread
@@ -553,13 +557,19 @@ node tools/webverify.js smoke        # POLYCHECK tris 60 frames 60 in wasm
 python3 tools/webrun_chrome.py selftest   # plain static host, SAB hidden
 python3 tools/webrun_chrome.py playshot   # 600 frames, audio + framebuffer
 E2E_CLICK=1 python3 tools/webrun_chrome.py playshot  # + a real CDP click
+python3 tools/webrun_chrome.py plain      # normal URL: automatic quiet start
+E2E_ERROR_PROBE=1 python3 tools/webrun_chrome.py plain  # errors alone appear
 ```
 
 The browser harness serves the site with **no COOP/COEP**, sets
 `crossOriginIsolated=false` and replaces `SharedArrayBuffer` with
 `undefined` before any page script runs. It fails unless the game still
 renders 600 frames, prints `POLYCHECK tris 600 frames 600`, loads all
-13 audio clips and reports `jspi=true`.
+13 audio clips and reports `jspi=true`. The `plain` mode opens the normal
+URL with no query string and no click: it requires automatic start, a
+fullscreen aspect-correct canvas and no visible debug/status/error output.
+With `E2E_ERROR_PROBE=1` it injects one frame error afterwards and verifies
+that the error is the only output that becomes visible.
 
 `node` must be >= 24 (`--experimental-wasm-exnref`, the script re-spawns
 itself with the flag). The web title screenshot is pixel-identical to the
