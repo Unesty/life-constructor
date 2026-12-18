@@ -89,6 +89,16 @@ def main():
         jspi_ok = result.get("jspi") is True
         sab_ok = (result.get("sab") == "undefined"
                   and result.get("isolated") is False and jspi_ok)
+        # The site must also boot into a usable page: both run buttons become
+        # enabled, and the wasm is fetched/compiled exactly once. The
+        # single-file document has no network runtime and is checked elsewhere.
+        if os.environ.get("E2E_DOC"):
+            shell_ok = True
+        else:
+            shell_ok = result.get("buttons") is True and result.get("wasmRequests") == 1
+            if not shell_ok:
+                print("SHELL CONTRACT VIOLATED: buttons=%r wasmRequests=%r"
+                      % (result.get("buttons"), result.get("wasmRequests")))
         if not sab_ok:
             print("NO-SAB CONTRACT VIOLATED: crossOriginIsolated=%r, "
                   "SharedArrayBuffer=%r, JSPI=%r"
@@ -118,13 +128,13 @@ def main():
                 print("AUDIO CONTRACT VIOLATED: %r of 13 clips reached the page"
                       % result.get("ao"))
             ok = (im.size == (1280, 800) and nonblack > 50
-                  and result.get("poly") is True and audio_ok and sab_ok)
+                  and result.get("poly") is True and audio_ok and sab_ok and shell_ok)
         else:
             print("browser console: %d assertion lines, wanted text found: %s"
                   % (result.get("assertions", 0), result.get("found")))
             if not result.get("found"):
                 print((result.get("text") or "")[-800:])
-            ok = bool(result.get("found")) and sab_ok
+            ok = bool(result.get("found")) and sab_ok and shell_ok
         if os.environ.get("E2E_DOC"):
             expected = "/" + os.environ["E2E_DOC"]
             extra = sorted(set(r.split("?")[0] for r in REQUESTS if r.split("?")[0] != expected))

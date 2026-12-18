@@ -74,6 +74,7 @@
 
     var frame = null;          // iframe element
     var ready = false;         // frame reported "ready" (wasm live)
+    var frameUsed = false;     // a frame runs exactly one program
     var pendingFiles = null;   // run payload waiting for the frame
     var bTest = document.getElementById("bTest");
     var bPlay = document.getElementById("bPlay");
@@ -92,22 +93,69 @@
     function status(t) { statusEl.textContent = t || ""; }
 
     // ---- runtime module: fetch, gunzip, compile ONCE ---------------------
+    var RUNTIME_WASM = "runtime/daslang_static.wasm.gz";
     var modulePromise = null;
     function getRuntimeModule() {
         if (!modulePromise) {
-            modulePromise = fetch("runtime/daslang_static.wasm.gz")
-                .then(function (r) {
-                    if (!r.ok) throw new Error("HTTP " + r.status + " fetching the runtime");
-                    return r.arrayBuffer();
-                })
-                .then(function (buf) {
-                    if (typeof DecompressionStream === "function") {
+            var t0 = performance.now();
+            var slowTimer;
+            function compileBuffered(r) {
+                status("decompressing runtime…");
+                if (typeof DecompressionStream !== "function") {
+                    throw new Error("this browser lacks DecompressionStream");
+                }
+                return r.arrayBuffer()
+                    .then(function (buf) {
                         var ds = new DecompressionStream("gzip");
                         return new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer();
+                    })
+                    .then(function (raw) {
+                        status("compiling runtime…");
+                        line("[runtime] compiling " + Math.round(raw.byteLength / 1048576) +
+                             " MB of WebAssembly…", "dim");
+                        return WebAssembly.compile(raw);
+                    });
+            }
+            function downloadAndCompile() {
+                return fetch(RUNTIME_WASM).then(function (r) {
+                    if (!r.ok) throw new Error("HTTP " + r.status + " fetching the runtime");
+                    // Streaming compile starts while the gzip body is still
+                    // arriving, instead of building another 41 MB buffer first.
+                    if (typeof WebAssembly.compileStreaming === "function" &&
+                        typeof DecompressionStream === "function" && r.body) {
+                        status("downloading + compiling runtime…");
+                        var wasm = new Response(
+                            r.body.pipeThrough(new DecompressionStream("gzip")),
+                            { headers: { "Content-Type": "application/wasm" } });
+                        return WebAssembly.compileStreaming(wasm).catch(function () {
+                            // Older engines can reject a streamed response even
+                            // though the runtime is valid; use the buffer path.
+                            return fetch(RUNTIME_WASM).then(function (r2) {
+                                if (!r2.ok) throw new Error("HTTP " + r2.status + " fetching the runtime");
+                                return compileBuffered(r2);
+                            });
+                        });
                     }
-                    throw new Error("this browser lacks DecompressionStream");
+                    return compileBuffered(r);
+                });
+            }
+            line("[runtime] downloading 8.3 MB…", "dim");
+            modulePromise = downloadAndCompile()
+                .then(function (mod) {
+                    clearTimeout(slowTimer);
+                    line("[runtime] compiled in " +
+                         ((performance.now() - t0) / 1000).toFixed(1) + " s", "dim");
+                    return mod;
                 })
-                .then(function (raw) { return WebAssembly.compile(raw); });
+                .catch(function (e) {
+                    clearTimeout(slowTimer);
+                    modulePromise = null;  // a later run may retry the download
+                    throw e;
+                });
+            slowTimer = setTimeout(function () {
+                line("[runtime] still working after 15 s — the first load downloads " +
+                     "8.3 MB and compiles 43 MB; a slow network or device can take a minute.", "dim");
+            }, 15000);
         }
         return modulePromise;
     }
@@ -166,12 +214,27 @@
             });
         };
     }
-    var getFiles = loadAll();
+    // Assets are fetched on the first run, not at page load: the runtime
+    // (8.3 MB) must not compete with several MB of models and sounds.
+    var filesPromise = null;
+    function getFiles() {
+        if (!filesPromise) {
+            filesPromise = loadAll()().catch(function (e) {
+                filesPromise = null;
+                throw e;
+            });
+        }
+        return filesPromise;
+    }
 
     // ---- frame lifecycle --------------------------------------------------
     function spawnFrame() {
         destroyFrame();
         ready = false;
+        frameUsed = false;
+        bTest.disabled = true;
+        bPlay.disabled = true;
+        bStop.disabled = true;
         frame = document.createElement("iframe");
         frame.src = "run-frame.html";
         document.getElementById("framebox").appendChild(frame);
@@ -185,7 +248,7 @@
     }
 
     function runProgram(args) {
-        if (!frame) { spawnFrame(); }
+        if (!frame || frameUsed) { spawnFrame(); }
         getFiles().then(function (files) {
             pendingFiles = { type: "run", files: files, args: args };
             tryDeliver();
@@ -201,6 +264,7 @@
         if (ready && pendingFiles && frame) {
             frame.contentWindow.postMessage(pendingFiles, window.location.origin);
             pendingFiles = null;
+            frameUsed = true;
             status("running…");
         }
     }
@@ -211,17 +275,42 @@
         if (!m || typeof m !== "object") return;
         switch (m.type) {
         case "need-wasm-module":
+            // Stop the frame's 2 s fallback from downloading and compiling a
+            // second copy while this page is already doing it. Without this
+            // ack a slow network reliably doubles both transfer and compile.
+            if (frame) frame.contentWindow.postMessage({ type: "wasm-module-pending" },
+                                                       window.location.origin);
             getRuntimeModule().then(function (mod) {
                 if (frame) frame.contentWindow.postMessage({ type: "wasm-module", module: mod },
                                                            window.location.origin);
             }).catch(function (e) {
-                line("runtime compile failed: " + e.message, "err");
+                var msg = String((e && (e.message || e)) || e);
+                line("runtime compile failed: " + msg, "err");
+                status("runtime failed — reload to retry");
+                if (frame) frame.contentWindow.postMessage({ type: "wasm-module", error: msg },
+                                                           window.location.origin);
             });
             break;
         case "ready":
             ready = true;
-            status("runtime ready");
-            tryDeliver();
+            bTest.disabled = false;
+            bPlay.disabled = false;
+            window.__buttonsEnabledAtReady = true;
+            if (pendingFiles) {
+                // A run was requested while this frame was still booting.
+                tryDeliver();
+                bTest.disabled = true;
+                bPlay.disabled = true;
+                bStop.disabled = false;
+            } else {
+                status("runtime ready — choose Play or self-test");
+                // Warm the asset cache without competing with the runtime
+                // download; runProgram shares this promise when clicked.
+                if (window.requestIdleCallback) {
+                    requestIdleCallback(function () { getFiles().catch(function () {}); },
+                                        { timeout: 2000 });
+                }
+            }
             break;
         case "stdout": line(m.text); break;
         case "stderr": line(m.text, "err"); break;
@@ -249,16 +338,19 @@
         line("[self-test: engine/app.das -- -selftest]", "dim");
         runProgram(["engine/app.das", "--", "-selftest"]);
     });
+    // ?e2e=1 keeps the real Play button but bounds the run at 600 frames so
+    // the browser regression can assert POLYCHECK through an actual click.
+    var e2eBounded = new URLSearchParams(location.search).get("e2e") === "1";
     bPlay.addEventListener("click", function () {
         out.textContent = "";
         line("[play: engine/app.das — GL backend on the canvas, no SharedArrayBuffer]", "dim");
-        runProgram(["engine/app.das", "--", "--web-audio"]);
+        var args = ["engine/app.das", "--", "--web-audio"];
+        if (e2eBounded) args.push("-max-frames", "600");
+        runProgram(args);
     });
     bStop.addEventListener("click", function () {
         // the frame is thrown away whole - the playground's kill switch
         bStop.disabled = true;
-        bTest.disabled = false;
-        bPlay.disabled = false;
         status("");
         line("[stopped]", "dim");
         spawnFrame();   // fresh frame, ready for the next run

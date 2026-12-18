@@ -13,15 +13,19 @@ import path from 'path';
 
 const [wsUrl, mode, outdir] = process.argv.slice(2);
 const BASE = process.env.E2E_PATH || '/';
+// A click run uses the real Play button (the page's ?e2e=1 bounds it at
+// 600 frames); an ordinary run uses the automatic play path.
+const playUrl = process.env.E2E_CLICK === '1' ? '?e2e=1' : '?auto=play';
 const URL_ = {
   selftest: 'http://127.0.0.1:8123' + BASE + '?auto=selftest',
   smoke: 'http://127.0.0.1:8123' + BASE + '?auto=smoke',
-  playshot: 'http://127.0.0.1:8123' + BASE + '?auto=play',
+  playshot: 'http://127.0.0.1:8123' + BASE + playUrl,
 }[mode];
 if (!wsUrl || !URL_) { console.error('bad args'); process.exit(2); }
 
 const ws = new WebSocket(wsUrl);
 let id = 0;
+let wasmRequests = 0;
 const pending = new Map();
 
 function send(method, params, sessionId) {
@@ -39,6 +43,11 @@ ws.onmessage = (ev) => {
     pending.delete(m.id);
     if (m.error) p.reject(new Error(m.error.message));
     else p.resolve(m.result);
+  } else if (m.method === 'Network.requestWillBeSent' &&
+             m.params.request.url.includes('daslang_static.wasm.gz')) {
+    // More than one request means the frame's fallback started a second
+    // download/compile because the parent did not ack the module request.
+    wasmRequests++;
   }
 };
 
@@ -50,6 +59,7 @@ ws.onopen = async () => {
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const S = (method, params) => send(method, params, sessionId);
     await S('Page.enable');
+    await S('Network.enable');
     // Make the absence a hard condition, not an accident of the browser's
     // isolation policy: the runtime must not even be able to construct a
     // SharedArrayBuffer. This runs in the page and every iframe.
@@ -70,30 +80,41 @@ ws.onopen = async () => {
         isolated: w.crossOriginIsolated === true,
         sab: typeof w.SharedArrayBuffer,
         jspi: w.__JSPI === true,
-        ao: w.__ao ? w.__ao.loaded : -1
+        ao: w.__ao ? w.__ao.loaded : -1,
+        buttons: window.__buttonsEnabledAtReady === true
       });
     })()`;
 
     if (mode === 'playshot') {
-      // Optional real input: click the middle of the game canvas through
-      // CDP. The intro triangle is a fullscreen triangle with the game
-      // origin at its center, so this exercises browser -> GLFW -> game.
+      // Real input: wait for the runtime to become ready, then click the
+      // actual Play button. This covers the normal (no ?auto) user path,
+      // including the button gate and browser -> GLFW -> game input.
       if (process.env.E2E_CLICK === '1') {
-        const rect = await S('Runtime.evaluate', { expression:
-          `(function () {
-            const f = document.getElementById("framebox") &&
-                      document.getElementById("framebox").firstElementChild;
-            if (!f) return "";
-            const r = f.getBoundingClientRect();
-            return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
-          })()`, returnByValue: true });
-        if (rect.result && rect.result.value) {
-          const pt = JSON.parse(rect.result.value);
-          await S('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
-          await S('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y,
-                                                button: 'left', clickCount: 1 });
-          await S('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y,
-                                                button: 'left', clickCount: 1 });
+        let clicked = false;
+        const clickDeadline = Date.now() + 180000;
+        while (Date.now() < clickDeadline && !clicked) {
+          const rect = await S('Runtime.evaluate', { expression:
+            `(function () {
+              const b = document.getElementById("bPlay");
+              if (!b || b.disabled) return "";
+              const r = b.getBoundingClientRect();
+              return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+            })()`, returnByValue: true });
+          if (rect.result && rect.result.value) {
+            const pt = JSON.parse(rect.result.value);
+            await S('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
+            await S('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y,
+                                                  button: 'left', clickCount: 1 });
+            await S('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y,
+                                                  button: 'left', clickCount: 1 });
+            clicked = true;
+          } else {
+            await sleep(250);
+          }
+        }
+        if (!clicked) {
+          console.log('CDP-ERR Play never became enabled');
+          process.exit(1);
         }
       }
       // Let the game boot and render. The frame grabs a lossless PNG of
@@ -136,7 +157,9 @@ ws.onopen = async () => {
           isolated: c.isolated,
           sab: c.sab,
           jspi: c.jspi,
-          ao: c.ao }));
+          ao: c.ao,
+          buttons: c.buttons,
+          wasmRequests }));
         process.exit(textValue.includes('POLYCHECK tris 600 frames 600') ? 0 : 1);
       } catch (e) {
         console.log('CDP-ERR ' + e.message);
@@ -163,7 +186,9 @@ ws.onopen = async () => {
       assertions: lines, text: text,
       isolated: c.isolated,
       sab: c.sab,
-      jspi: c.jspi }));
+      jspi: c.jspi,
+      buttons: c.buttons,
+      wasmRequests }));
     process.exit(text.includes(want) ? 0 : 1);
   } catch (e) {
     console.error('CDP error:', e.message);
