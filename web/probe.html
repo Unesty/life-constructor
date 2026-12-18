@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>asset fetch probe</title>
+<body>running probe...</body>
+<script>
+(function () {
+  var base = "sounds/";
+  function one(name, opts) {
+    var t0 = Date.now();
+    return fetch(base + name, opts).then(function (r) {
+      return r.text().then(function (body) {
+        return { name: name, opts: JSON.stringify(opts || {}), status: r.status,
+                 type: r.headers.get("content-type"),
+                 via: r.headers.get("via"), cache: r.headers.get("x-cache"),
+                 req: r.headers.get("x-github-request-id"), ms: Date.now() - t0,
+                 body: body.slice(0, 120) };
+      });
+    }, function (e) {
+      return { name: name, opts: JSON.stringify(opts || {}), error: String(e), ms: Date.now() - t0 };
+    });
+  }
+  var seq = one("tri_dance.mp3")
+    .then(function (r) { out.push(r); return one("tri_letsplay.mp3", { cache: "no-cache" }); })
+    .then(function (r) { out.push(r); return one("tri_thank.mp3", { headers: { Accept: "audio/mpeg" } }); })
+    .then(function (r) { out.push(r); return one("tri_purr.mp3?cb=" + Date.now()); })
+    .then(function (r) { out.push(r); show(); }, show);
+  var out = [];
+  function show() { document.body.textContent = JSON.stringify(out, null, 2); }
+})();
+</script>
