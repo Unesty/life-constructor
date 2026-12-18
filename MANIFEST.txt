@@ -3,7 +3,7 @@
 # Check one file on Windows: certutil -hashfile <path> SHA256
 # files: 142
 4967c26bb37f9dfbdea7de7cf739e0db82270f1a1c858a3be50fd70be8b9857c        845  .github/CODEOWNERS
-9494a00153446eaa8823d2cf84ec102ff7c96d5f0b69b3ab310d6d652027c749       2934  .github/workflows/pages.yml
+2fa0ac13fc9a580139230bbfdd4d4f83ef0f22b628af3809675d7292cd70a619       2939  .github/workflows/pages.yml
 68d3665d79db4f4800e506c6487efc9bd79b5ce5297802195a5d971307ead662        873  .github/workflows/verify.yml
 800515c1ef67d3d7a9f5831d51c0131a69a8d9392b748c2a81f9786b0ea4ac04        358  .gitignore
 614410144cb686899ea3cfac9f32de2c4e92b6bcfcb6d649f347d86e36fdd501      24486  CMakeLists.txt

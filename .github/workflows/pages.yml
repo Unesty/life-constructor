@@ -71,9 +71,9 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: actions/configure-pages@v5
         with:
-          # Enable the Pages site on first run when the repository plan
-          # allows it; otherwise enable it once in Settings > Pages.
-          enablement: true
+          # Pages is enabled in the repository settings (Source: GitHub
+          # Actions); the workflow token may not create the site itself.
+          enablement: false
 
       - name: Upload the Pages artifact
         if: github.event_name != 'pull_request'
