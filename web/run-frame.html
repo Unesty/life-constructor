@@ -56,6 +56,69 @@
     var PARENT = window.parent;
     var canvas = document.getElementById("canvas");
 
+    // Web audio bridge. The engine is built without a dasAudio device in
+    // this document (that device needs SharedArrayBuffer); with
+    // --web-audio it decodes clips in wasm and sends them as AO| lines on
+    // the print channel. This plain AudioContext plays them, so the game
+    // keeps its voice and sound effects on a normal, non-isolated page.
+    var AO = { chunks: {}, bufs: {}, ctx: null, rate: 24000, cur: null, loaded: 0 };
+    window.__ao = AO;
+    function aoCtx() {
+        if (!AO.ctx) {
+            var AC = window.AudioContext || window.webkitAudioContext;
+            AO.ctx = new AC({ sampleRate: AO.rate });
+        }
+        if (AO.ctx.state === "suspended") AO.ctx.resume().catch(function () {});
+        return AO.ctx;
+    }
+    function aoStopCur() {
+        if (AO.cur) { try { AO.cur.stop(); } catch (e) {} AO.cur = null; }
+    }
+    function aoHandle(s) {
+        var p = s.trim().split(" ");
+        if (p[0] === "BUF" && p.length >= 4) {
+            AO.chunks[p[1] + "#" + p[2]] = p[3];
+        } else if (p[0] === "BUFEND" && p.length >= 4) {
+            var name = p[1];
+            AO.rate = parseInt(p[3], 10) || 24000;
+            var parts = [];
+            var idx = 0;
+            while (AO.chunks.hasOwnProperty(name + "#" + idx)) {
+                parts.push(AO.chunks[name + "#" + idx]);
+                delete AO.chunks[name + "#" + idx];
+                idx++;
+            }
+            try {
+                var bin = atob(parts.join(""));
+                var i16 = new Int16Array(bin.length / 2);
+                for (var i = 0; i < i16.length; i++) {
+                    i16[i] = bin.charCodeAt(i * 2) | (bin.charCodeAt(i * 2 + 1) << 8);
+                }
+                var f32 = new Float32Array(i16.length);
+                for (var j = 0; j < f32.length; j++) f32[j] = i16[j] / 32768;
+                AO.bufs[name] = f32;
+                AO.loaded++;
+            } catch (e) {}
+        } else if (p[0] === "PLAY" && p.length >= 2) {
+            aoStopCur();
+            var b = AO.bufs[p[1]];
+            if (!b) return;
+            var pos = p.length > 2 ? (parseInt(p[2], 10) || 0) : 0;
+            try {
+                var ctx = aoCtx();
+                var buf = ctx.createBuffer(1, b.length, AO.rate);
+                buf.copyToChannel(b, 0);
+                var src = ctx.createBufferSource();
+                src.buffer = buf;
+                src.connect(ctx.destination);
+                src.start(0, Math.min(pos / AO.rate, b.length / AO.rate));
+                AO.cur = src;
+            } catch (e) {}
+        } else if (p[0] === "STOP") {
+            aoStopCur();
+        }
+    }
+
     // (The canvas is NOT restyled here on purpose. Emscripten's GLFW stamps the program's
     // window size onto it as an inline "width: Npx !important", and fighting that stamp is
     // what made the CSS box disagree with the drawing buffer — the program then rendered at
@@ -231,6 +294,20 @@
         // without the wasm MIME type degrades to a warning, not a dead frame.
         instantiateWasm: function (imports, done) {
             var settled = false, acked = false;
+            // Cooperative main-thread runtime: glfwSwapBuffers is the one
+            // suspension point per frame. JSPI keeps the browser event loop
+            // alive between frames; no SharedArrayBuffer is involved.
+            var swap = globalThis.__onetriSwapImport;
+            var jspi = typeof WebAssembly.Suspending === "function" &&
+                       typeof WebAssembly.promising === "function";
+            window.__JSPI = jspi;
+            if (jspi && swap && imports.a && typeof imports.a[swap] === "function") {
+                imports.a[swap] = new WebAssembly.Suspending(function () {
+                    return new Promise(function (res) {
+                        requestAnimationFrame(function () { res(); });
+                    });
+                });
+            }
             function fail(message) {
                 var explanation = dasWasmGate.explain(message);
                 post({ type: "aborted", message: message + (explanation ? " - " + explanation : "") });
@@ -289,8 +366,10 @@
         postRun: [],
         print: function (text) {
             if (arguments.length > 1) text = Array.prototype.slice.call(arguments).join(" ");
-            console.log("[das]", String(text));
-            post({ type: "stdout", text: String(text) });
+            var s = String(text);
+            if (s.indexOf("AO|") === 0) { aoHandle(s.slice(3)); return; }
+            console.log("[das]", s);
+            post({ type: "stdout", text: s });
         },
         printErr: function (text) {
             if (arguments.length > 1) text = Array.prototype.slice.call(arguments).join(" ");
@@ -372,21 +451,46 @@
         didRun = true;
         writeFiles(msg.files);
         await preloadAssets(msg.assets);
-        var code = 0;
-        try {
-            window.Module.callMain(msg.args || ["main.das"]);
+        var args = msg.args || ["main.das"];
+        if (!window.__JSPI && args.indexOf("--web-audio") >= 0) {
+            post({ type: "aborted", message: "interactive play needs JS Promise Integration " +
+                "(Chrome 137+, Firefox 131+, Safari 18.4+); the self-test still runs" });
+            post({ type: "exit", code: 1 });
+            return;
+        }
+        var finish = function (code) {
             flushStdio();
+            post({ type: "exit", code: code });
+        };
+        try {
+            // With JSPI the patched glue returns a promise that resolves
+            // when the program's main returns; without it this is the
+            // original synchronous path for selftest/null-backend runs.
+            var ret = window.Module.callMain(args);
+            if (ret && typeof ret.then === "function") {
+                ret.then(function () { finish(0); }, function (e) {
+                    flushStdio();
+                    var msg = String((e && (e.message || e)) || e);
+                    var stack = String((e && e.stack) || "").split("\n").slice(0, 6).join(" | ");
+                    post({ type: "stderr", text: "[play failed] " + msg });
+                    if (stack) post({ type: "stderr", text: stack });
+                    finish(e && typeof e.status === "number" ? e.status : -1);
+                });
+                return;
+            }
         } catch (e) {
             flushStdio();
             // Emscripten throws ExitStatus on a normal exit as well as on real errors.
             if (e && typeof e.status === "number") {
-                code = e.status;
+                finish(e.status);
+                return;
             } else {
                 post({ type: "stderr", text: String((e && e.message) || e) });
-                code = -1;
+                finish(-1);
+                return;
             }
         }
-        post({ type: "exit", code: code });
+        finish(0);
     }
 
     window.addEventListener("message", function (ev) {
@@ -401,7 +505,9 @@
         post({ type: "aborted", message: "the browser gate (files/wasm-gate.js) did not load - the runtime does not start without it" });
         return;
     }
-    var reason = dasWasmGate.reason();
+    // No cross-origin isolation is required any more: the runtime uses
+    // non-shared memory. Only the engine's wasm capability matters.
+    var reason = dasWasmGate.engineReason ? dasWasmGate.engineReason() : "";
     if (reason) {
         var refusal = dasWasmGate.refusal(reason);
         post({ type: "aborted", message: refusal.title + " " + refusal.text });

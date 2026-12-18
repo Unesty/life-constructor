@@ -10,32 +10,21 @@
 # Everything is embedded; the page never calls fetch(), never registers a
 # service worker, and even the favicon is a data URI.
 #
-# NO CORS HEADERS NEEDED (user directive "without cors"): the shell runs
-# the runtime in TWO modes and picks one at startup.
-#
-#   isolated (http(s) + COOP/COEP): full game. The glue runs as-is,
-#   pthread workers are spawned from a blob URL of the same text, the
-#   browser composites every frame (the wasm loop blocks, the 16 worker
-#   threads carry the audio and the event plumbing, exactly like the
-#   daslang.io playground).
-#
-#   file:// (or any non-isolated context): SharedArrayBuffer is
-#   unavailable, so the shell patches the glue at runtime - the pthread
-#   pool is emptied and threading support reports unavailable - and the
-#   daslang jobque then runs everything on the calling thread. The
-#   engine self-test, the headless simulations and a 600-frame title
-#   render all work (verified in node and in headless chromium). A
-#   blocking daslang loop cannot pump the browser event loop, so an
-#   interactive game is not possible in this mode: the banner says so
-#   and points at the one-line server command for the full game.
+# NO SHAREDARRAYBUFFER (and no COOP/COEP): the runtime is assembled by
+# tools/mkweb.py with non-shared wasm memory, the pthread pool disabled and
+# JSPI suspension at glfwSwapBuffers. One thread runs the game and the
+# browser event loop stays alive between frames - the same cooperative
+# mode on a plain static host and from file://. If this script is pointed
+# at an unpatched runtime it applies the same patch in memory first.
 #
 # The runtime is the daslang.io playground build of daslang v0.6.5 (same
 # version as the desktop SDK); the glue is verified free of "</script"
 # and "<!--" sequences before inlining. One program per document: a
 # second run reloads the page (the duplicate-module guard).
-import re
 import json
-import base64, json, os, sys
+import base64, gzip, json, os, sys
+
+from runtime_patch import MARKER, patch_glue, patch_wasm_unshared
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "web")
@@ -54,6 +43,14 @@ def main():
             print("missing %s - run tools/mkweb.py first" % f)
             return 1
     glue = open(runtime_js, encoding="utf-8").read()
+    already_patched = MARKER in glue
+    glue, jspi = patch_glue(glue)
+    main_exp, swap_imp = jspi["main"], jspi["swap"]
+    with gzip.open(runtime_gz, "rb") as f:
+        runtime_raw = f.read()
+    runtime_raw = patch_wasm_unshared(runtime_raw,
+                                      require_shared=not already_patched)
+    runtime_gz_bytes = gzip.compress(runtime_raw, compresslevel=9, mtime=0)
     assert "</script" not in glue and "<!--" not in glue, \
         "glue is not safe to inline"
     gate_src = open(gate, encoding="utf-8").read()
@@ -76,32 +73,6 @@ def main():
     if cache_name:
         files[".cache/daslang/module_cache/" + cache_name] = \
             b64(os.path.join(cache_dir, cache_name))
-    # JSPI symbols, derived from this exact runtime: the wasm entry the
-    # glue stores as _main, and the import the wasm calls for
-    # glfwSwapBuffers (exactly once per frame, at the end of the frame)
-    m_main = re.search(r'_main=Module\["_main"\]=wasmExports\["([^"]+)"\]', glue)
-    assert m_main, "main export symbol not found in glue"
-    m_swap = re.search(r'([A-Za-z0-9_$]+):_glfwSwapBuffers', glue)
-    assert m_swap, "glfwSwapBuffers import symbol not found in glue"
-    main_exp = m_main.group(1)
-    swap_imp = m_swap.group(1)
-    # the entry must be wrapped in WebAssembly.promising so the wasm stack
-    # can suspend at the Suspending import (the exports object itself is
-    # not writable); guarded so a browser without JSPI keeps the raw entry
-    ASSIGN_OLD = '_main=Module["_main"]=wasmExports["%s"];' % main_exp
-    ASSIGN_NEW = ('_main=Module["_main"]=(typeof WebAssembly.promising=="function"?'
-                  'WebAssembly.promising(wasmExports["%s"]):wasmExports["%s"]);'
-                  % (main_exp, main_exp))
-    assert glue.count(ASSIGN_OLD) == 1, "main assignment anchor not found in glue"
-    glue = glue.replace(ASSIGN_OLD, ASSIGN_NEW)
-    CALLMAIN_OLD = ('try{var ret=entryFunction(argc,argv);exitJS(ret,true);'
-                    'return ret}catch(e){return handleException(e)}')
-    CALLMAIN_NEW = ('try{var ret=entryFunction(argc,argv);'
-                    'if(ret&&typeof ret.then=="function"){return ret}'
-                    'exitJS(ret,true);return ret}'
-                    'catch(e){return handleException(e)}')
-    assert glue.count(CALLMAIN_OLD) == 1, "callMain anchor not found"
-    glue = glue.replace(CALLMAIN_OLD, CALLMAIN_NEW)
     files_json = json.dumps(files, separators=(",", ":"))
     assert "</script" not in files_json
     html = """<!DOCTYPE html>
@@ -118,21 +89,17 @@ def main():
       blob URL of this same text via mainScriptUrlOrBlob);
     - the wasm capability gate (needs Chrome 137+ / Firefox 131+ /
       Safari 18.4+ - exnref + SIMD);
-    - the engine and game .das sources, the models, the seven voice mp3s
+    - the engine and game .das sources, the models, the voice clips
       and the compiled-module cache (skips the macro-expansion compile,
       which would not fit the 2 GB wasm heap next to the running game).
 
   The game code is the SAME daslang sources as the desktop build; JS is
   only the shell. NO FETCHES: this document makes zero network requests.
-  NO CORS HEADERS NEEDED: two run modes, chosen at startup -
-    - cross-origin isolated (any static server with COOP/COEP): the full
-      game (pthread threads + audio + per-frame rendering);
-    - file:// or any plain host: the glue is patched in memory (thread
-      pool emptied) and everything runs on the one thread - self-test,
-      logic simulations and a rendered title work; an interactive game
-      does not (a blocking wasm loop cannot pump the browser event
-      loop), the banner explains the server one-liner (it sends the
-      COOP/COEP headers the browser requires for threads) that unlocks it
+  NO CORS HEADERS / SHAREDARRAYBUFFER: the runtime is patched to ordinary
+  non-shared wasm memory and the pthread pool is disabled. JSPI suspends
+  the program at glfwSwapBuffers once per frame, so the browser event
+  loop stays live - rendering, input and audio work on file:// and any
+  plain static host exactly as they do on an isolated one.
 -->
 <style>
     html, body { margin: 0; padding: 0; background: #101014; color: #d8dce4;
@@ -301,7 +268,8 @@ __GLUE__
     // commands on the print channel (AO| lines, hidden from the pane).
     // Playback is a plain AudioContext on the main thread - no
     // SharedArrayBuffer, no audio worklet.
-    var AO = { chunks: {}, bufs: {}, ctx: null, rate: 24000, cur: null };
+    var AO = { chunks: {}, bufs: {}, ctx: null, rate: 24000, cur: null, loaded: 0 };
+    window.__ao = AO;
     function aoCtx() {
         if (!AO.ctx) {
             var AC = window.AudioContext || window.webkitAudioContext;
@@ -336,6 +304,7 @@ __GLUE__
                 var f32 = new Float32Array(i16.length);
                 for (var j = 0; j < f32.length; j++) f32[j] = i16[j] / 32768;
                 AO.bufs[name] = f32;
+                AO.loaded++;
             } catch (e) {}
         } else if (p[0] === "PLAY" && p.length >= 2) {
             aoStopCur();
@@ -358,20 +327,10 @@ __GLUE__
     }
 
     // ---- run mode --------------------------------------------------------
-    // the game code always runs on the one thread (no SharedArrayBuffer,
-    // no pthread worker pool): the pool is not created and pthread_create
-    // reports "no threads" (6), so the jobque runs every job on the
-    // calling thread. Threading support itself stays on - the audio
-    // system needs it to start its worklet thread.
-    var GLUE = glueText
-        .split('initMainThread(){var pthreadPoolSize=16;')
-        .join('initMainThread(){var pthreadPoolSize=0;')
-        .split('var ___pthread_create_js=(pthread_ptr,attr,startRoutine,arg)=>{')
-        .join('var ___pthread_create_js=(pthread_ptr,attr,startRoutine,arg)=>{return 6;')
-        .split('_emscripten_destroy_web_audio_node=objectHandle=>{emAudio[objectHandle].disconnect();delete emAudio[objectHandle]}')
-        .join('_emscripten_destroy_web_audio_node=objectHandle=>{var n=emAudio[objectHandle];if(n&&n.disconnect)n.disconnect();delete emAudio[objectHandle]}')
-        .split('_emscripten_destroy_audio_context=contextHandle=>{emAudio[contextHandle].suspend();delete emAudio[contextHandle]}')
-        .join('_emscripten_destroy_audio_context=contextHandle=>{var c=emAudio[contextHandle];if(c&&c.suspend)c.suspend();delete emAudio[contextHandle]}')
+    // The runtime is patched at build time: non-shared wasm memory, no
+    // pthread pool, cooperative JSPI on the calling thread. There is no
+    // SharedArrayBuffer anywhere in this document.
+    var GLUE = glueText;
 
     // the wasm binary, decoded and compiled once (in memory - no fetches).
     // The prewarm starts at load: when it lands, the buttons light up and
@@ -672,7 +631,7 @@ window.__shellOk = true;
             .replace("__SWAPI__", swap_imp)
             .replace("__GATE__", gate_src)
             .replace("__GLUE__", glue)
-            .replace("__WASM__", b64(runtime_gz))
+            .replace("__WASM__", base64.b64encode(runtime_gz_bytes).decode())
             .replace("__FILES__", files_json))
     os.makedirs(OUTDIR, exist_ok=True)
     with open(OUT, "w", newline="\n") as f:

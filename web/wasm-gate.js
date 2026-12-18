@@ -25,7 +25,7 @@
     /** '' when the build can run on this page, else 'isolation', 'wasm' or '32bit'. */
     reason: function () {
       if (gate.force === 'run') return '';
-      if (gate.force === 'unsupported' || !gate.isIsolated) return 'isolation';
+      if (gate.force === 'unsupported') return 'isolation';
       return gate.engineReason();
     },
     /** Plain text in every field, as explain() returns: the page escapes it. */

@@ -158,6 +158,9 @@ check("no coi companion", "coi-serviceworker" not in s)
 check("jspi suspend at swapBuffers", "WebAssembly.Suspending" in s and "WebAssembly.promising(wasmExports" in s)
 check("web audio bridge", '"BUFEND"' in s and "aoHandle" in s)
 check("no pthread worker pool", "pthreadPoolSize=0;" in s)
+check("non-shared wasm memory", "shared:false" in s and "shared:true" not in s)
+check("no SharedArrayBuffer threading probe",
+      "_emscripten_has_threading_support=()=>false" in s)
 check("async error hook", "unhandledrejection" in s)
 check("buttons enabled after prewarm", "bTest.disabled = false" in s)
 check("phase telemetry", "__phase" in s)
@@ -180,11 +183,11 @@ if command -v chromium >/dev/null 2>&1; then
   E2E_SERVE_DIR="$ROOT/release" E2E_DOC=onetri.html E2E_PATH=/onetri.html \
     python3 "$ROOT/tools/webrun_chrome.py" selftest > /tmp/single_e2e.out 2>&1 \
     && grep -q "WEB E2E selftest: OK" /tmp/single_e2e.out \
-    && echo "single-file isolated selftest OK (zero requests)" \
-    || { echo "VERIFY_ALL FAIL (stage 9 single-file isolated selftest)"; tail -4 /tmp/single_e2e.out; exit 1; }
+    && echo "single-file plain-host selftest OK (zero requests)" \
+    || { echo "VERIFY_ALL FAIL (stage 9 single-file plain-host selftest)"; tail -4 /tmp/single_e2e.out; exit 1; }
 
   # 9b. plain file://, no query string: the real user path - open, wait
-  # for the prewarm to enable the buttons, click self-test, assert 51
+  # for the prewarm to enable the buttons, click self-test, assert 366
   rm -f /tmp/file_chrome.err /tmp/file_ws.txt
   chromium --headless=new --no-sandbox --disable-dev-shm-usage \
     --allow-file-access-from-files --remote-debugging-port=9227 \
@@ -193,24 +196,25 @@ if command -v chromium >/dev/null 2>&1; then
   sleep 4
   WS=$(grep -o "ws://[^ ]*" /tmp/file_chrome.err | head -1)
   if [ -n "$WS" ] && "$NODE" "$ROOT/tools/filemode.mjs" "$WS" | tee /tmp/filemode.out | grep -q "FILEMODE selftest OK: true"; then
-    grep -q "FILEMODE asserts: 51" /tmp/filemode.out && echo "single-file file:// selftest OK (51 assertions)"
+    grep -q "FILEMODE asserts: 366" /tmp/filemode.out && echo "single-file file:// selftest OK (366 assertions)"
   else
     echo "VERIFY_ALL FAIL (stage 9 file:// selftest)"; kill $FPID 2>/dev/null; exit 1
   fi
   kill $FPID 2>/dev/null
 
-  # 9c. plain file://, no special flags: the FULL game runs
+  # 9c. plain file:// with SharedArrayBuffer disabled: the FULL game runs
   # (JSPI paces the loop; audio goes over the web bridge)
   rm -f /tmp/file_play_chrome.err /var/tmp/onetri_file_play.png
   chromium --headless=new --no-sandbox --disable-dev-shm-usage \
     --enable-unsafe-swiftshader --use-gl=angle --use-angle=swiftshader \
-    --allow-file-access-from-files --remote-debugging-port=9228 \
+    --disable-features=SharedArrayBuffer --allow-file-access-from-files \
+    --remote-debugging-port=9228 \
     "file://$ROOT/release/onetri.html?auto=play" 2>/tmp/file_play_chrome.err &
   FPID=$!
   sleep 4
   WS=$(grep -o "ws://[^ ]*" /tmp/file_play_chrome.err | head -1)
   if [ -n "$WS" ] && "$NODE" "$ROOT/tools/fileplay.mjs" "$WS" | tee /tmp/fileplay.out | grep -q "FILEPLAY OK"; then
-    grep -q "FILEPLAY poly=true audio=8 banner=none" /tmp/fileplay.out || { echo "VERIFY_ALL FAIL (stage 9 file:// play asserts)"; exit 1; }
+    grep -q "FILEPLAY poly=true audio=13 banner=none" /tmp/fileplay.out || { echo "VERIFY_ALL FAIL (stage 9 file:// play asserts)"; exit 1; }
     python3 - <<'PY' || { echo "VERIFY_ALL FAIL (stage 9 file:// play webp)"; exit 1; }
 import os
 from PIL import Image

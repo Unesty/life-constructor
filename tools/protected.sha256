@@ -2,7 +2,7 @@
 # Regenerate with: python3 tools/integrity_check.py --update
 # A changed file here must be reviewed; this file changes in the same diff.
 4967c26bb37f9dfbdea7de7cf739e0db82270f1a1c858a3be50fd70be8b9857c  .github/CODEOWNERS
-2fa0ac13fc9a580139230bbfdd4d4f83ef0f22b628af3809675d7292cd70a619  .github/workflows/pages.yml
+acf27a5a0df680a313b68ef84e1dbf406f4234b24bc2a5e034c1be5ac477bb5a  .github/workflows/pages.yml
 68d3665d79db4f4800e506c6487efc9bd79b5ce5297802195a5d971307ead662  .github/workflows/verify.yml
 85bea05a81a71e6cf10bdd735b33b7b4e88745ffca4b05b777d6fae0c56c853d  CMakeLists.txt
 234fabf233ee4dbb7ecf5113481beb12630d4bb221d262bb04c4134a924d5440  CMakePresets.json

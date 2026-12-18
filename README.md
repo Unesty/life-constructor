@@ -525,8 +525,15 @@ system, and invokes the program as `engine/app.das` — no JavaScript game
 code anywhere, JS is only the shell. Browsers from 2025 on (Chrome 137+,
 Firefox 131+, Safari 18.4+; the wasm gate checks exnref + SIMD).
 
-Serve `web/` with any static server (cross-origin isolation comes from
-`coi-serviceworker.js`): `python3 -m http.server 8000 -d web`.
+**No SharedArrayBuffer is required.** `tools/mkweb.py` applies
+`tools/runtime_patch.py` to the pinned runtime: the wasm memory import
+loses its shared flag, the glue allocates ordinary memory, the pthread
+pool and mailbox wait are disabled, and the entry is wrapped for JS
+Promise Integration. The game runs cooperatively on the main thread,
+suspending once per frame at `glfwSwapBuffers`; there is no Web Worker
+and no cross-origin-isolation requirement. Serve `web/` with any plain
+static server, for example `python3 -m http.server 8000 -d web`, or host
+it on GitHub Pages — no COOP/COEP headers and no service worker.
 
 Two caveats, both inherent to the wasm interpreter build:
 
@@ -541,12 +548,18 @@ Two caveats, both inherent to the wasm interpreter build:
 Verification (all inside the wasm runtime, then a real browser):
 
 ```sh
-node tools/webverify.js selftest     # 51 assertions + RESULT OK in wasm
+node tools/webverify.js selftest     # 366 assertions + RESULT OK in wasm
 node tools/webverify.js smoke        # POLYCHECK tris 60 frames 60 in wasm
-python3 tools/webrun_chrome.py selftest   # headless chromium, same protocol
-python3 tools/webrun_chrome.py playshot   # headless chromium, 600 frames
-                                     # + a lossless WebP of the framebuffer
+python3 tools/webrun_chrome.py selftest   # plain static host, SAB hidden
+python3 tools/webrun_chrome.py playshot   # 600 frames, audio + framebuffer
+E2E_CLICK=1 python3 tools/webrun_chrome.py playshot  # + a real CDP click
 ```
+
+The browser harness serves the site with **no COOP/COEP**, sets
+`crossOriginIsolated=false` and replaces `SharedArrayBuffer` with
+`undefined` before any page script runs. It fails unless the game still
+renders 600 frames, prints `POLYCHECK tris 600 frames 600`, loads all
+13 audio clips and reports `jspi=true`.
 
 `node` must be >= 24 (`--experimental-wasm-exnref`, the script re-spawns
 itself with the flag). The web title screenshot is pixel-identical to the
@@ -555,11 +568,12 @@ desktop one — `verify_all.sh` asserts that.
 ### GitHub Pages
 
 `.github/workflows/pages.yml` builds this same `web/` site in CI, runs
-the wasm self-test and smoke check, and deploys it to GitHub Pages on
-pushes to `main`/`master` (and manual `workflow_dispatch` runs). Pull
-requests build and verify without deploying. The workflow tries to
-enable Pages with the Actions source; if repository policy blocks that,
-set **Settings → Pages → Build and deployment → Source** to
+the wasm self-test and smoke check, runs the real browser game on a
+plain HTTP origin with `SharedArrayBuffer` hidden, and deploys to GitHub
+Pages on pushes to `main`/`master` (and manual `workflow_dispatch` runs).
+Pull requests build and verify without deploying. The workflow uses the
+repository's existing Pages site; if Pages is not enabled yet, set
+**Settings → Pages → Build and deployment → Source** to
 **GitHub Actions** once.
 
 ### Single HTML file

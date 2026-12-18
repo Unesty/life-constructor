@@ -31,7 +31,7 @@ jobs:
       - name: Install build tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake g++ python3
+          sudo apt-get install -y cmake g++ python3 python3-pil
 
       - uses: actions/setup-node@v4
         with:
@@ -63,6 +63,26 @@ jobs:
           ls web/cache/app-*.dascache >/dev/null
           node tools/webverify.js selftest
           node tools/webverify.js smoke
+
+      - name: Install Chrome for browser verification
+        id: chrome
+        uses: browser-actions/setup-chrome@v1
+        with:
+          # JSPI is required for the interactive main-thread game loop.
+          chrome-version: 137.0.7151.68
+
+      - name: Verify the real game without SharedArrayBuffer
+        # The harness serves a plain HTTP origin (no COOP/COEP), makes
+        # crossOriginIsolated false and hides SharedArrayBuffer before any
+        # page script runs. It then checks the wasm selftest, 600 rendered
+        # frames, all 13 audio clips and a real CDP click.
+        env:
+          CHROMIUM: ${{ steps.chrome.outputs.chrome-path }}
+          NODE: node
+          E2E_CLICK: '1'
+        run: |
+          python3 tools/webrun_chrome.py selftest
+          python3 tools/webrun_chrome.py playshot
 
       - name: Disable Jekyll processing
         run: touch web/.nojekyll

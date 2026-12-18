@@ -1,6 +1,6 @@
-// full-game file:// check: chromium started with --enable-features=SharedArrayBuffer
-// --allow-file-access-from-files runs the unpatched runtime from file://;
-// this script asserts the full game actually runs there.
+// full-game file:// check: chromium runs the single-file document from
+// file:// with NO SharedArrayBuffer feature flag and no isolation; this
+// script asserts the full game actually runs there.
 // usage: node fileplay.mjs <devtools_ws_url>
 import fs from 'fs';
 
@@ -34,7 +34,7 @@ ws.onopen = async () => {
       'jspi: window.__JSPI === true, shot: window.__shotDataUrl || "no shot"})', returnByValue: true });
     const v = JSON.parse(r3.result.value);
     console.log('FILEPLAY poly=%s audio=%d banner=%s jspi=%s', v.poly, v.audio, v.banner, v.jspi);
-    if (v.poly && v.audio === 8 && v.banner === 'none' && v.jspi &&
+    if (v.poly && v.audio === 13 && v.banner === 'none' && v.jspi &&
         typeof v.shot === 'string' && v.shot.startsWith('data:image/png')) {
       fs.writeFileSync('/var/tmp/onetri_file_play.png', Buffer.from(v.shot.slice(v.shot.indexOf(',') + 1), 'base64'));
       console.log('FILEPLAY OK (full game from file://)');

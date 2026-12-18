@@ -11,6 +11,10 @@
 //                 -> POLYCHECK tris 60 frames 60
 //   shot_title  - title QOI rasterized by native GL on Xvfb/Mesa llvmpipe
 //
+// The runtime under test is the no-SharedArrayBuffer build assembled by
+// tools/mkweb.py (non-shared wasm memory, pthread pool disabled, JSPI
+// hooks). These cases fail if it needs shared memory again.
+//
 // Requirements: node >= 24 with --experimental-wasm-exnref (the runtime
 // uses wasm exception handling; Chrome 137+ has it natively). The script
 // re-spawns itself with the flag when run without it.
@@ -49,11 +53,74 @@ function runtimePaths() {
   fs.mkdirSync(cache, { recursive: true });
   const js = path.join(WEB, 'runtime', 'daslang_static.js');
   const gz = path.join(WEB, 'runtime', 'daslang_static.wasm.gz');
-  const wasm = path.join(cache, 'daslang_static.wasm');
-  if (!fs.existsSync(wasm)) {
-    fs.writeFileSync(wasm, zlib.gunzipSync(fs.readFileSync(gz)));
-  }
+  const wasm = path.join(cache, 'daslang_static.verify.wasm');
+  // Always refresh: mkweb.py patches the memory import flags, so a stale
+  // raw wasm from an earlier runtime would silently test the wrong binary.
+  fs.writeFileSync(wasm, zlib.gunzipSync(fs.readFileSync(gz)));
   return { js, wasm };
+}
+
+// Structural no-SAB contract: the assembled runtime must not declare a
+// shared wasm memory, must not ask for a pthread pool, and must not probe
+// SharedArrayBuffer for threading support. The executing cases below are
+// the behavioural half of this check.
+function checkNoSharedRuntime(jsPath, wasmPath) {
+  const glue = fs.readFileSync(jsPath, 'utf8');
+  if (glue.includes('shared:true') || glue.includes('pthreadPoolSize=16')) {
+    fail('runtime still allocates shared memory or a pthread pool');
+  }
+  if (glue.includes('_emscripten_has_threading_support=()=>!!globalThis.SharedArrayBuffer')) {
+    fail('runtime still probes SharedArrayBuffer');
+  }
+  const b = fs.readFileSync(wasmPath);
+  function uleb(pos) {
+    let value = 0, shift = 0, byte;
+    do {
+      if (pos >= b.length) throw new Error('truncated wasm');
+      byte = b[pos++];
+      value |= (byte & 0x7f) << shift;
+      shift += 7;
+    } while (byte & 0x80);
+    return [value, pos];
+  }
+  let pos = 8;
+  let shared = 0;
+  while (pos < b.length) {
+    const sectionId = b[pos++];
+    let size; [size, pos] = uleb(pos);
+    const end = pos + size;
+    if (sectionId === 2 || sectionId === 5) {
+      let count; [count, pos] = uleb(pos);
+      for (let i = 0; i < count; i++) {
+        if (sectionId === 2) {
+          let n; [n, pos] = uleb(pos); pos += n;
+          [n, pos] = uleb(pos); pos += n;
+          const kind = b[pos++];
+          if (kind === 0) { [, pos] = uleb(pos); }
+          else if (kind === 1) {
+            pos++;
+            let flags; [flags, pos] = uleb(pos);
+            [, pos] = uleb(pos);
+            if (flags & 1) [, pos] = uleb(pos);
+          } else if (kind === 2) {
+            let flags; [flags, pos] = uleb(pos);
+            [, pos] = uleb(pos);
+            if (flags & 1) [, pos] = uleb(pos);
+            if (flags & 2) shared++;
+          } else if (kind === 3) { pos += 2; }
+          else { throw new Error('unknown import kind ' + kind); }
+        } else {
+          let flags; [flags, pos] = uleb(pos);
+          [, pos] = uleb(pos);
+          if (flags & 1) [, pos] = uleb(pos);
+          if (flags & 2) shared++;
+        }
+      }
+    }
+    pos = end;
+  }
+  if (shared) fail('wasm declares ' + shared + ' shared memories');
+  console.log('WEB runtime: non-shared memory, no pthread pool, no SharedArrayBuffer probe');
 }
 
 function writeSources(FS) {
@@ -80,6 +147,7 @@ function writeSources(FS) {
 
 async function runCase(argv, extraSetup) {
   const { js, wasm } = runtimePaths();
+  checkNoSharedRuntime(js, wasm);
   const lines = [];
   const Module = {
     print: (t) => lines.push(String(t)),
@@ -99,6 +167,10 @@ async function runCase(argv, extraSetup) {
     noInitialRun: true,
   };
   global.Module = Module;
+  // Make the absence a hard condition, exactly like the browser harness.
+  // The old runtime would fail at instantiation (shared memory) or at the
+  // threading probe; the patched runtime must not touch this global.
+  global.SharedArrayBuffer = undefined;
   require(js);
   // runtime init is asynchronous: wait for the driver's end marker
   const deadline = Date.now() + 600000;

@@ -22,3 +22,7 @@ web/sounds/
 web/runtime/
 web/cache/
 web/files.json
+
+# The web runtime no longer needs cross-origin isolation; the old
+# service worker must never come back into a Pages artifact.
+web/coi-serviceworker.js

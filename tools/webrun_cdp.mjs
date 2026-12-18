@@ -50,41 +50,94 @@ ws.onopen = async () => {
     const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
     const S = (method, params) => send(method, params, sessionId);
     await S('Page.enable');
+    // Make the absence a hard condition, not an accident of the browser's
+    // isolation policy: the runtime must not even be able to construct a
+    // SharedArrayBuffer. This runs in the page and every iframe.
+    await S('Page.addScriptToEvaluateOnNewDocument', { source: `
+      Object.defineProperty(globalThis, 'SharedArrayBuffer', {
+        value: undefined, writable: false, configurable: false
+      });
+    ` });
     await S('Page.navigate', { url: URL_ });
     await sleep(2000);
 
+    const contextExpr = `(function () {
+      var f = document.getElementById("framebox") &&
+              document.getElementById("framebox").firstElementChild;
+      // Site: the game is in the run frame. Single-file: it is this window.
+      var w = (f && f.contentWindow) || window;
+      return JSON.stringify({
+        isolated: w.crossOriginIsolated === true,
+        sab: typeof w.SharedArrayBuffer,
+        jspi: w.__JSPI === true,
+        ao: w.__ao ? w.__ao.loaded : -1
+      });
+    })()`;
+
     if (mode === 'playshot') {
-      // real seconds of gameplay, then the in-frame screenshot of the
-      // framebuffer (taken by the draw hook at hook frame 480)
-      await sleep(11000);
-      try {
-        // single-file build: the hook lives on the top window; site build:
-        // inside the run frame
-        const r = await S('Runtime.evaluate', { expression:
-          `(function(){
-            if (window.__shotDataUrl) return JSON.stringify({ shot: window.__shotDataUrl });
+      // Optional real input: click the middle of the game canvas through
+      // CDP. The intro triangle is a fullscreen triangle with the game
+      // origin at its center, so this exercises browser -> GLFW -> game.
+      if (process.env.E2E_CLICK === '1') {
+        const rect = await S('Runtime.evaluate', { expression:
+          `(function () {
             const f = document.getElementById("framebox") &&
                       document.getElementById("framebox").firstElementChild;
-            if (f && f.contentWindow && f.contentWindow.__shotDataUrl)
-              return JSON.stringify({ shot: f.contentWindow.__shotDataUrl });
-            return "no shot"; })()`,
-          returnByValue: true });
-        const v = r.result && r.result.value;
-        if (!v || v === "no shot") { console.log('CDP-ERR shot not found: ' + v); process.exit(1); }
-        const parsed = JSON.parse(v);
-        if (!parsed.shot || typeof parsed.shot !== "string" || !parsed.shot.startsWith("data:image/png")) {
-          console.log('CDP-ERR bad shot: ' + String(parsed.shot).slice(0, 80));
-          process.exit(1);
+            if (!f) return "";
+            const r = f.getBoundingClientRect();
+            return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 });
+          })()`, returnByValue: true });
+        if (rect.result && rect.result.value) {
+          const pt = JSON.parse(rect.result.value);
+          await S('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
+          await S('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y,
+                                                button: 'left', clickCount: 1 });
+          await S('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y,
+                                                button: 'left', clickCount: 1 });
         }
-        const b64 = parsed.shot.slice(parsed.shot.indexOf(",") + 1);
-        const png = path.join(outdir, 'onetri_e2e.png');
-        fs.writeFileSync(png, Buffer.from(b64, 'base64'));
+      }
+      // Let the game boot and render. The frame grabs a lossless PNG of
+      // the real framebuffer at draw call 480; POLYCHECK prints at 600.
+      const deadline = Date.now() + 180000;
+      let textValue = '', shot = '';
+      while (Date.now() < deadline) {
+        await sleep(2000);
         const text = await S('Runtime.evaluate',
           { expression: 'document.getElementById("console").innerText', returnByValue: true });
+        textValue = (text.result && text.result.value) || '';
+        if (!shot) {
+          const r = await S('Runtime.evaluate', { expression:
+            `(function(){
+              if (window.__shotDataUrl) return window.__shotDataUrl;
+              const f = document.getElementById("framebox") &&
+                        document.getElementById("framebox").firstElementChild;
+              if (f && f.contentWindow && f.contentWindow.__shotDataUrl)
+                return f.contentWindow.__shotDataUrl;
+              return ""; })()`,
+            returnByValue: true });
+          shot = (r.result && r.result.value) || '';
+        }
+        if (textValue.includes('POLYCHECK tris 600 frames 600') && shot) break;
+        if (textValue.includes('[aborted]') || textValue.includes('[play failed]')) break;
+      }
+      try {
+        if (!shot.startsWith('data:image/png')) {
+          console.log('CDP-ERR bad shot: ' + String(shot).slice(0, 80));
+          process.exit(1);
+        }
+        const b64 = shot.slice(shot.indexOf(',') + 1);
+        const png = path.join(outdir, 'onetri_e2e.png');
+        fs.writeFileSync(png, Buffer.from(b64, 'base64'));
+        const ctx = await S('Runtime.evaluate', { expression: contextExpr, returnByValue: true });
+        const c = JSON.parse(ctx.result.value);
         console.log('CDP-RESULT ' + JSON.stringify({ png,
-          console: (text.result.value || '').slice(-600),
-          poly: (text.result.value || '').includes('POLYCHECK tris 600 frames 600') }));
-        process.exit(0);
+          console: textValue.slice(-600),
+          poly: textValue.includes('POLYCHECK tris 600 frames 600'),
+          isolated: c.isolated,
+          sab: c.sab,
+          jspi: c.jspi,
+          ao: c.ao }));
+        process.exit(textValue.includes('POLYCHECK tris 600 frames 600') ? 0 : 1);
       } catch (e) {
         console.log('CDP-ERR ' + e.message);
         process.exit(1);
@@ -104,7 +157,13 @@ ws.onopen = async () => {
           text.includes('exited with code')) break;
     }
     const lines = text.split('\n').filter((l) => l.includes(' (want ')).length;
-    console.log('CDP-RESULT ' + JSON.stringify({ found: text.includes(want), assertions: lines, text: text.slice(-4000) }));
+    const ctx = await S('Runtime.evaluate', { expression: contextExpr, returnByValue: true });
+    const c = JSON.parse(ctx.result.value);
+    console.log('CDP-RESULT ' + JSON.stringify({ found: text.includes(want),
+      assertions: lines, text: text,
+      isolated: c.isolated,
+      sab: c.sab,
+      jspi: c.jspi }));
     process.exit(text.includes(want) ? 0 : 1);
   } catch (e) {
     console.error('CDP error:', e.message);

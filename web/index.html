@@ -20,9 +20,11 @@
 
   The frame reports stdout/stderr/exit/fps back; the output pane shows them.
 
-  Serving: any static file server. Cross-origin isolation (required for
-  pthreads) is provided by coi-serviceworker.js, so plain hosting works;
-  file:// does not (fetch + service worker restrictions).
+  Serving: any static file server, with NO cross-origin isolation. The
+  runtime's wasm memory is patched to non-shared and the pthread pool is
+  disabled, so neither SharedArrayBuffer nor COOP/COEP nor a service
+  worker is needed. Play runs cooperatively on the main thread through
+  JSPI; file:// does not work because the shell fetches its assets.
 -->
 <style>
     html, body { margin: 0; padding: 0; background: #101014; color: #d8dce4;
@@ -66,7 +68,6 @@
     <div id="console"></div>
 </div>
 <script src="wasm-gate.js"></script>
-<script src="coi-serviceworker.js"></script>
 <script>
 (function () {
     "use strict";
@@ -127,18 +128,41 @@
             if (cache) return Promise.resolve(cache);
             return listFiles().then(function (names) {
                 var files = {};
-                return Promise.all(names.map(function (name) {
+                // Do not fire the whole manifest at the browser at once:
+                // dozens of simultaneous fetches can exhaust the renderer's
+                // socket pool (net::ERR_INSUFFICIENT_RESOURCES). Six workers
+                // keep static hosting reliable; a transient failure retries.
+                function fetchOne(name, attempt) {
                     return fetch(name).then(function (r) {
                         if (!r.ok) throw new Error("HTTP " + r.status + " fetching " + name);
                         return r.arrayBuffer();
                     }).then(function (buf) {
-                        if (/\.(mp3|dascache)$/.test(name)) {
+                        // Binary assets must stay bytes: decoding the WAV
+                        // through TextDecoder corrupts it and the audio
+                        // decoder rejects it (the TTS selftest caught this).
+                        if (/^sounds\//.test(name) || /\.dascache$/.test(name)) {
                             files[name] = new Uint8Array(buf);
                         } else {
                             files[name] = new TextDecoder().decode(buf);
                         }
+                    }).catch(function (e) {
+                        if (attempt <= 0) throw e;
+                        return new Promise(function (res) { setTimeout(res, 150); })
+                            .then(function () { return fetchOne(name, attempt - 1); });
                     });
-                })).then(function () { cache = files; return files; });
+                }
+                var next = 0;
+                function worker() {
+                    if (next >= names.length) return Promise.resolve();
+                    var name = names[next++];
+                    return fetchOne(name, 2).then(worker);
+                }
+                var workers = [];
+                for (var i = 0; i < Math.min(6, names.length); i++) workers.push(worker());
+                return Promise.all(workers).then(function () {
+                    cache = files;
+                    return files;
+                });
             });
         };
     }
@@ -227,8 +251,8 @@
     });
     bPlay.addEventListener("click", function () {
         out.textContent = "";
-        line("[play: engine/app.das — GL backend on the canvas]", "dim");
-        runProgram(["engine/app.das"]);
+        line("[play: engine/app.das — GL backend on the canvas, no SharedArrayBuffer]", "dim");
+        runProgram(["engine/app.das", "--", "--web-audio"]);
     });
     bStop.addEventListener("click", function () {
         // the frame is thrown away whole - the playground's kill switch
@@ -267,7 +291,7 @@
             } else if (auto === "play") {
                 // bounded run: 10 seconds, then POLYCHECK - the headless
                 // E2E asserts on it; the Play button itself runs unbounded
-                runProgram(["engine/app.das", "--", "-max-frames", "600"]);
+                runProgram(["engine/app.das", "--", "--web-audio", "-max-frames", "600"]);
             }
         }, 200);
     }

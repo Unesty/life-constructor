@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 # OneTri web end-to-end: the REAL browser test (headless chromium + CDP).
 #
-# Serves onetri/web/ on 127.0.0.1 with COOP/COEP headers (the pthreads
-# in the wasm runtime need cross-origin isolation), launches headless
-# chromium, and drives it through tools/webrun_cdp.mjs:
+# Serves onetri/web/ on 127.0.0.1 as a plain static site - NO COOP/COEP,
+# no service worker and no cross-origin isolation - launches headless
+# chromium, hides SharedArrayBuffer from the page, and drives it through
+# tools/webrun_cdp.mjs. This is the GitHub Pages hosting model.
+#
+# Set E2E_ISOLATED=1 to A/B against the old header-based setup. Set
+# CHROMIUM=/path/to/chrome-headless-shell when chromium is not on PATH:
 #   selftest  - ?auto=selftest -> console pane must show the assertion lines
 #               ending with "SELFTEST RESULT OK"
 #   smoke     - ?auto=smoke    -> "POLYCHECK tris 60 frames 60"
@@ -17,7 +21,7 @@ import functools, hashlib, http.server, json, os, subprocess, sys, threading, ti
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WEB = os.path.join(ROOT, "web")
 PORT = 8123
-NODE = "/var/tmp/node-v24.10.0-linux-x64/bin/node"
+NODE = os.environ.get("NODE", "/var/tmp/node-v24.10.0-linux-x64/bin/node")
 
 # every request the served site makes - the single-file build must produce
 # exactly one (its own document); asserted when E2E_DOC is set
@@ -28,9 +32,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         REQUESTS.append(self.path)
         super().log_request(code, size)
     def end_headers(self):
-        self.send_header("Cross-Origin-Opener-Policy", "same-origin")
-        self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
-        self.send_header("Cross-Origin-Resource-Policy", "cross-origin")
+        if os.environ.get("E2E_ISOLATED") == "1":
+            self.send_header("Cross-Origin-Opener-Policy", "same-origin")
+            self.send_header("Cross-Origin-Embedder-Policy", "require-corp")
+            self.send_header("Cross-Origin-Resource-Policy", "cross-origin")
         self.send_header("Cache-Control", "no-store")
         super().end_headers()
     def log_message(self, *a):
@@ -46,8 +51,9 @@ def main():
         ("127.0.0.1", PORT), functools.partial(Handler, directory=serve_dir))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
+        chrome_bin = os.environ.get("CHROMIUM", "chromium")
         chrome = subprocess.Popen(
-            ["chromium", "--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
+            [chrome_bin, "--headless=new", "--no-sandbox", "--disable-dev-shm-usage",
              "--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader",
              # the profile lives outside the workspace snapshot: a chromium
              # profile in the workspace grows unbounded (measured 875 MB)
@@ -75,32 +81,50 @@ def main():
         if result is None:
             print("no CDP result; stdout:", r.stdout[-500:], "stderr:", r.stderr[-500:])
             return 1
+        if os.environ.get("E2E_RESULT_OUT"):
+            with open(os.environ["E2E_RESULT_OUT"], "w") as f:
+                json.dump(result, f)
+        # The whole point of this suite is that the game must not need
+        # SharedArrayBuffer or cross-origin isolation.
+        jspi_ok = result.get("jspi") is True
+        sab_ok = (result.get("sab") == "undefined"
+                  and result.get("isolated") is False and jspi_ok)
+        if not sab_ok:
+            print("NO-SAB CONTRACT VIOLATED: crossOriginIsolated=%r, "
+                  "SharedArrayBuffer=%r, JSPI=%r"
+                  % (result.get("isolated"), result.get("sab"), result.get("jspi")))
         if what == "playshot":
             png = result["png"]
             from PIL import Image
             im = Image.open(png).convert("RGB")
             total = im.size[0] * im.size[1]
             px = im.load()
-            white = sum(1 for y in range(0, im.size[1], 2)
-                          for x in range(0, im.size[0], 2)
-                          if px[x, y][0] > 200 and px[x, y][1] > 200 and px[x, y][2] > 200) * 4
-            print("framebuffer shot: %s, white pixels ~%d of %d" % (im.size, white, total))
+            nonblack = sum(1 for y in range(0, im.size[1], 2)
+                             for x in range(0, im.size[0], 2)
+                             if max(px[x, y]) > 40) * 4
+            print("framebuffer shot: %s, non-black pixels ~%d of %d"
+                  % (im.size, nonblack, total))
             print("console:", (result.get("console") or "")[-240:])
             try:
                 os.remove(png)  # PNG never persists (policy V6)
             except OSError:
                 pass
             dst = os.path.join(ROOT, "verify", "web_browser_play.webp")
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
             im.save(dst, format="WEBP", lossless=True)
             print("saved %s (%d bytes)" % (dst, os.path.getsize(dst)))
-            ok = (im.size == (1280, 800) and white > 50
-                  and result.get("poly") is True)
+            audio_ok = result.get("ao") == 13
+            if not audio_ok:
+                print("AUDIO CONTRACT VIOLATED: %r of 13 clips reached the page"
+                      % result.get("ao"))
+            ok = (im.size == (1280, 800) and nonblack > 50
+                  and result.get("poly") is True and audio_ok and sab_ok)
         else:
             print("browser console: %d assertion lines, wanted text found: %s"
                   % (result.get("assertions", 0), result.get("found")))
             if not result.get("found"):
                 print((result.get("text") or "")[-800:])
-            ok = bool(result.get("found"))
+            ok = bool(result.get("found")) and sab_ok
         if os.environ.get("E2E_DOC"):
             expected = "/" + os.environ["E2E_DOC"]
             extra = sorted(set(r.split("?")[0] for r in REQUESTS if r.split("?")[0] != expected))

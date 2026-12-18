@@ -8,13 +8,21 @@
 #                                                  compiled to wasm (glue)
 #   web/runtime/daslang_static.wasm.gz             the runtime binary (gzip;
 #                                                  decompressed in the page)
-#   web/wasm-gate.js, web/coi-serviceworker.js     browser support files
+#   web/wasm-gate.js                               browser capability gate
 #   web/index.html, web/run-frame.html             the shell (this project)
 #
 # The runtime is the daslang.io playground build of daslang v0.6.5 - the
 # SAME version as the desktop SDK (tools/mksdk.sh). It is downloaded once,
 # pinned by SHA-256 in web/RUNTIME_INFO.txt and cached in the workspace in
 # gzipped form (8.3 MB; the raw binary is 42.7 MB).
+#
+# NO SHAREDARRAYBUFFER: the downloaded runtime is a -pthread build, so both
+# halves are patched at assembly time (tools/runtime_patch.py). The wasm
+# memory import loses its shared flag and the glue allocates non-shared
+# memory, empties the pthread pool and disables the mailbox wait that is
+# illegal on non-shared memory. The game then runs cooperatively on the
+# main thread with JSPI (one suspension per frame at glfwSwapBuffers), so
+# plain static hosting works without COOP/COEP or coi-serviceworker.
 #
 # NOTE: daslang exits 0 on failures; the site itself is verified by
 # tools/webverify.js (node) and tools/webrun_chrome.py (headless browser).
@@ -29,7 +37,6 @@ FILES_BASE = "https://daslang.io/files"
 RUNTIME_JS_URL = BASE + "/daslang_static.js"
 RUNTIME_WASM_URL = BASE + "/daslang_static.wasm"
 GATE_URL = FILES_BASE + "/wasm-gate.js"
-COI_URL = "https://daslang.io/coi-serviceworker.js"
 
 COPY_DIRS = ["engine", "game", "maze", "models", "sounds"]
 
@@ -72,23 +79,36 @@ def main():
     fetch(RUNTIME_WASM_URL, wasm)
     gate = os.path.join(CACHE, "wasm-gate.js")
     fetch(GATE_URL, gate)
-    coi = os.path.join(CACHE, "coi-serviceworker.js")
-    try:
-        fetch(COI_URL, coi)
-    except Exception as e:
-        print("coi-serviceworker fetch failed (%s) - isolation must come" % e)
-        print("from server headers; web/README section covers this")
-        coi = None
-    # 3. install into web/
+    # 3. install into web/ - BOTH runtime halves are patched so no
+    # SharedArrayBuffer is needed (see tools/runtime_patch.py)
     rt = os.path.join(WEB, "runtime")
     os.makedirs(rt, exist_ok=True)
-    shutil.copy(js, os.path.join(rt, "daslang_static.js"))
+    from runtime_patch import patch_glue, patch_wasm_unshared
+    with open(js, encoding="utf-8") as f:
+        glue, jspi = patch_glue(f.read())
+    with open(os.path.join(rt, "daslang_static.js"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(glue)
+    with open(wasm, "rb") as fin:
+        raw = patch_wasm_unshared(fin.read())
     gz = os.path.join(rt, "daslang_static.wasm.gz")
-    with open(wasm, "rb") as fin, gzip.open(gz, "wb", compresslevel=9) as fout:
-        shutil.copyfileobj(fin, fout)
-    shutil.copy(gate, os.path.join(WEB, "wasm-gate.js"))
-    if coi:
-        shutil.copy(coi, os.path.join(WEB, "coi-serviceworker.js"))
+    # mtime=0 keeps the Pages artifact and RUNTIME_INFO reproducible.
+    with open(gz, "wb") as fout:
+        fout.write(gzip.compress(raw, compresslevel=9, mtime=0))
+    with open(gate, encoding="utf-8") as f:
+        gate_src = f.read()
+    # The upstream gate treats a non-isolated page as unsupported. This
+    # build has no such requirement: only the explicit ?force=unsupported
+    # test may still produce the isolation refusal.
+    gate_old = "      if (gate.force === 'unsupported' || !gate.isIsolated) return 'isolation';"
+    gate_new = "      if (gate.force === 'unsupported') return 'isolation';"
+    if gate_src.count(gate_old) != 1:
+        raise SystemExit("mkweb: wasm-gate isolation anchor not found")
+    with open(os.path.join(WEB, "wasm-gate.js"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(gate_src.replace(gate_old, gate_new))
+    # a previous build may have left the old isolation service worker
+    stale_coi = os.path.join(WEB, "coi-serviceworker.js")
+    if os.path.exists(stale_coi):
+        os.remove(stale_coi)
     # 4. pin the runtime identity
     info = os.path.join(WEB, "RUNTIME_INFO.txt")
     with open(info, "w", newline="\n") as f:
@@ -99,6 +119,12 @@ def main():
         f.write("wasm_sha256: %s\n" % sha256(wasm))
         f.write("wasm_bytes: %d\n" % os.path.getsize(wasm))
         f.write("wasm_gz_bytes: %d\n" % os.path.getsize(gz))
+        f.write("web_js_sha256: %s\n" % sha256(os.path.join(rt, "daslang_static.js")))
+        f.write("web_wasm_sha256: %s\n" % sha256(gz))
+        f.write("memory: non-shared (no SharedArrayBuffer)\n")
+        f.write("threads: disabled (cooperative JSPI main-thread runtime)\n")
+        f.write("jspi_swap_import: %s\n" % jspi["swap"])
+        f.write("jspi_main_export: %s\n" % jspi["main"])
     # 5a. the desktop module cache - the wasm interpreter loads these
     # serialized modules instead of re-expanding every macro (the compile
     # phase does not fit the 2 GB wasm linear memory alongside the run).
@@ -142,6 +168,7 @@ def main():
           % (os.path.getsize(os.path.join(rt, "daslang_static.js")),
              os.path.getsize(gz), os.path.getsize(wasm)))
     print("  runtime wasm sha256:", sha256(wasm))
+    print("  no-SAB patch: wasm shared flag cleared, pthread pool off, JSPI on")
 
 if __name__ == "__main__":
     main()
