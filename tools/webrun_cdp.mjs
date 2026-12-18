@@ -83,6 +83,7 @@ ws.onopen = async () => {
         sab: typeof w.SharedArrayBuffer,
         jspi: w.__JSPI === true,
         ao: w.__ao ? w.__ao.loaded : -1,
+        msaa: w.__msaa || null,
         buttons: window.__buttonsEnabledAtReady === true,
         autoStarted: window.__autoStarted === true,
         debugVisible: (function () {
@@ -238,6 +239,7 @@ ws.onopen = async () => {
           sab: c.sab,
           jspi: c.jspi,
           ao: c.ao,
+          msaa: c.msaa,
           buttons: c.buttons,
           autoStarted: c.autoStarted,
           debugVisible: c.debugVisible,
@@ -270,6 +272,7 @@ ws.onopen = async () => {
       isolated: c.isolated,
       sab: c.sab,
       jspi: c.jspi,
+      msaa: c.msaa,
       buttons: c.buttons,
       autoStarted: c.autoStarted,
       debugVisible: c.debugVisible,

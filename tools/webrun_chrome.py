@@ -117,6 +117,16 @@ def main():
                       "did not become visible")
         else:
             error_ok = True
+        msaa = result.get("msaa") or {}
+        if what in ("playshot", "plain"):
+            msaa_ok = (msaa.get("samples") or 0) > 0
+            print("MSAA: %r samples (driver max %r)"
+                  % (msaa.get("samples"), msaa.get("maxSamples")))
+            if not msaa_ok:
+                print("MSAA CONTRACT VIOLATED: the WebGL context has no "
+                      "multisample buffer")
+        else:
+            msaa_ok = True
         if not sab_ok:
             print("NO-SAB CONTRACT VIOLATED: crossOriginIsolated=%r, "
                   "SharedArrayBuffer=%r, JSPI=%r"
@@ -148,7 +158,7 @@ def main():
             ok = (im.size == (1280, 800) and nonblack > 50
                   and result.get("found") is True
                   and (what == "plain" or result.get("poly") is True)
-                  and audio_ok and sab_ok and shell_ok and error_ok)
+                  and audio_ok and sab_ok and shell_ok and error_ok and msaa_ok)
         else:
             print("browser console: %d assertion lines, wanted text found: %s"
                   % (result.get("assertions", 0), result.get("found")))

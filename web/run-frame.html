@@ -220,7 +220,18 @@
             // where it draws, turning those pixels translucent so they get pulled toward
             // the backdrop instead of staying dark. Forced here rather than per sample: it
             // holds for every program regardless of what GLFW asked for.
-            var gl = origGetContext(type, Object.assign({}, attrs, { alpha: false }));
+            // Ask for a multisampled default framebuffer. WebGL exposes
+            // antialiasing as a boolean, so the actual sample count is the
+            // browser/driver's choice (the engine's GLFW_SAMPLES=16 hint
+            // maps to this on Emscripten); desktop windows request 16.
+            var gl = origGetContext(type, Object.assign({}, attrs,
+                                      { alpha: false, antialias: true }));
+            if (gl) {
+                window.__msaa = {
+                    samples: gl.getParameter(gl.SAMPLES),
+                    maxSamples: gl.getParameter(gl.MAX_SAMPLES)
+                };
+            }
             watchGlErrors(gl);
             // headless E2E: one lossless PNG of the real framebuffer, taken
             // inside the draw that produced it (the compositor would only

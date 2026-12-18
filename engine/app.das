@@ -233,6 +233,9 @@ def gl_loop {
         panic("can't init glfw")
     }
     glfwInitOpenGL(3, 3)
+    // Ask for 16x MSAA. Desktop GLFW uses the closest supported sample
+    // count; Emscripten turns a sample count > 1 into WebGL antialiasing.
+    glfwWindowHint(int(GLFW_SAMPLES), 16)
     g_win = glfwCreateWindow(I3.scr_w(), I3.scr_h(), "OneTri", null, null)
     if (g_win == null) {
         panic("can't create window")
