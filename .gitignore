@@ -12,3 +12,13 @@ chat/.mock_tmp/
 scripts/chat_selftest_tmp/
 scripts/sandbox_check_tmp/
 games/sandbox_check_tmp/
+
+# Generated browser site (tools/mkweb.py / GitHub Pages workflow)
+web/engine/
+web/game/
+web/maze/
+web/models/
+web/sounds/
+web/runtime/
+web/cache/
+web/files.json

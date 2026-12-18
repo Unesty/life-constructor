@@ -552,6 +552,16 @@ python3 tools/webrun_chrome.py playshot   # headless chromium, 600 frames
 itself with the flag). The web title screenshot is pixel-identical to the
 desktop one — `verify_all.sh` asserts that.
 
+### GitHub Pages
+
+`.github/workflows/pages.yml` builds this same `web/` site in CI, runs
+the wasm self-test and smoke check, and deploys it to GitHub Pages on
+pushes to `main`/`master` (and manual `workflow_dispatch` runs). Pull
+requests build and verify without deploying. The workflow tries to
+enable Pages with the Actions source; if repository policy blocks that,
+set **Settings → Pages → Build and deployment → Source** to
+**GitHub Actions** once.
+
 ### Single HTML file
 
 `python3 tools/mksingle.py` (also stage 9 of `verify_all.sh`) produces

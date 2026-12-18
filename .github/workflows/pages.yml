@@ -1,0 +1,94 @@
+# Build the browser version of OneTri and publish it to GitHub Pages.
+#
+# On pull requests the site is built and verified but not deployed.
+# On pushes to the OneTri branches below (and manual runs) the verified
+# web/ tree is deployed through the official GitHub Pages artifact actions.
+name: pages
+
+on:
+  push:
+    branches: [main, master, onetri-sandbox-audit-20261216]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Pages allows one deployment at a time; keep queued deploys instead of
+# cancelling an in-flight publish.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ python3
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DONETRI_BUILD_TESTS=ON
+
+      - name: Build the desktop runtime
+        run: cmake --build build --parallel 2
+
+      - name: Generate the web module cache
+        # tools/mkweb.py ships the desktop-compiled module cache; the
+        # wasm interpreter cannot re-expand the macros inside 2 GB.
+        # Use the SDK's own daslang (the staged bin/daslang is the
+        # sandboxed host alias, which does not write this cache).
+        run: |
+          DASLANG="$(sed -n 's/^ONETRI_DASLANG_EXECUTABLE:FILEPATH=//p' build/CMakeCache.txt)"
+          test -n "$DASLANG" && test -x "$DASLANG"
+          "$DASLANG" engine/app.das -- -selftest > /tmp/onetri-selftest.log 2>&1
+          grep -q "SELFTEST RESULT OK" /tmp/onetri-selftest.log
+          ls .cache/daslang/module_cache/app-*.dascache >/dev/null
+
+      - name: Assemble the static site
+        run: python3 tools/mkweb.py
+
+      - name: Verify the wasm game
+        run: |
+          ls web/cache/app-*.dascache >/dev/null
+          node tools/webverify.js selftest
+          node tools/webverify.js smoke
+
+      - name: Disable Jekyll processing
+        run: touch web/.nojekyll
+
+      - name: Configure GitHub Pages
+        if: github.event_name != 'pull_request'
+        uses: actions/configure-pages@v5
+        with:
+          # Enable the Pages site on first run when the repository plan
+          # allows it; otherwise enable it once in Settings > Pages.
+          enablement: true
+
+      - name: Upload the Pages artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
