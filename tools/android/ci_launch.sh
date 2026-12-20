@@ -28,7 +28,7 @@ probe_line=""
 nonblack=0
 for i in $(seq 1 45); do
   log=$(adb logcat -d 2>/dev/null || true)
-  probe_line=$(printf '%s\n' "$log" | grep -o 'probe frame=[0-9]* viewport=[^ ]* nonblack=[0-9]*/[0-9]* max=[0-9]* err=[^ ]*' | tail -1 || true)
+  probe_line=$(printf '%s\n' "$log" | grep -o 'probe frame=.*nonblack=[0-9][0-9]*/[0-9][0-9]*' | tail -1 || true)
   if [ -n "$probe_line" ]; then
     nonblack=$(printf '%s\n' "$probe_line" | sed -n 's/.*nonblack=\([0-9][0-9]*\)\/[0-9][0-9]*.*$/\1/p')
     [ -n "$nonblack" ] || nonblack=0
@@ -49,9 +49,9 @@ printf 'NONBLACK=%s\n' "$nonblack"
 resume_nonblack=0
 resume_exercised=0
 if [ "$ok" = 1 ] && [ "$nonblack" -ge 100 ]; then
+  adb logcat -c
   adb shell input keyevent KEYCODE_HOME
   sleep 3
-  adb logcat -c
   adb shell am start -n io.daslang.onetri/android.app.NativeActivity
   resume_probe=""
   rlog=""
@@ -60,7 +60,7 @@ if [ "$ok" = 1 ] && [ "$nonblack" -ge 100 ]; then
     if printf '%s' "$rlog" | grep -q 'lifecycle TERM_WINDOW'; then
       resume_exercised=1
     fi
-    resume_probe=$(printf '%s\n' "$rlog" | grep -o 'probe frame=[0-9]* viewport=[^ ]* nonblack=[0-9]*/[0-9]* max=[0-9]* err=[^ ]*' | tail -1 || true)
+    resume_probe=$(printf '%s\n' "$rlog" | grep -o 'probe frame=.*nonblack=[0-9][0-9]*/[0-9][0-9]*' | tail -1 || true)
     if [ -n "$resume_probe" ]; then
       resume_nonblack=$(printf '%s\n' "$resume_probe" | sed -n 's/.*nonblack=\([0-9][0-9]*\)\/[0-9][0-9]*.*$/\1/p')
       [ -n "$resume_nonblack" ] || resume_nonblack=0
@@ -76,10 +76,7 @@ if [ "$ok" = 1 ] && [ "$nonblack" -ge 100 ]; then
   printf '%s\n' "$rlog" >> "$LOG"
 fi
 if [ "$ok" = 1 ] && [ "$nonblack" -ge 100 ] \
-   && { [ "$resume_exercised" = 0 ] || [ "$resume_nonblack" -ge 100 ]; }; then
-  if [ "$resume_exercised" = 0 ]; then
-    echo ANDROID_RESUME_NOT_EXERCISED
-  fi
+   && [ "$resume_exercised" = 1 ] && [ "$resume_nonblack" -ge 100 ]; then
   echo ANDROID_RENDER_OK
   exit 0
 fi
