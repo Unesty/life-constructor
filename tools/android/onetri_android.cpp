@@ -478,6 +478,7 @@ static void ot_glfw_set_cursor_pos(GLFWwindow *, double x, double y) {
     onetri::g_mouse_y = float(y);
 }
 static void ot_glfw_set_window_title(GLFWwindow *, const char *) {}
+static void ot_glfw_set_input_mode(GLFWwindow *, int, int) {}
 static int ot_glfw_get_key(GLFWwindow *, int key) {
     return key == 256 && onetri::g_back_down ? 1 : 0;   // VK_ESCAPE = back button
 }
@@ -574,6 +575,8 @@ public:
             SideEffects::modifyExternal, "ot_glfw_set_cursor_pos");
         addExtern<DAS_BIND_FUN(ot_glfw_set_window_title)>(*this, lib, "glfwSetWindowTitle",
             SideEffects::modifyExternal, "ot_glfw_set_window_title");
+        addExtern<DAS_BIND_FUN(ot_glfw_set_input_mode)>(*this, lib, "glfwSetInputMode",
+            SideEffects::modifyExternal, "ot_glfw_set_input_mode");
         addExtern<DAS_BIND_FUN(ot_glfw_get_mouse_button)>(*this, lib, "glfwGetMouseButton",
             SideEffects::accessExternal, "ot_glfw_get_mouse_button");
         addExtern<DAS_BIND_FUN(ot_glfw_get_key)>(*this, lib, "glfwGetKey",
