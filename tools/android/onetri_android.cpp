@@ -744,13 +744,13 @@ static int run_game(const std::string &base, const std::vector<std::string> &ext
     policies.persistent_heap = true;
     moduleCache.install(ModuleFileCache::defaultPath("engine/app.das", "", ""),
                         ModuleFileCache::defaultPath("engine/app.das", "", ""), false);
-    // the "emscripten" user argument makes dasGlsl emit "#version 300 es"
-    // shaders (GLES3 for the EGL context); the game's parse_cli ignores it
+    // The runtime reports platform "emscripten" (ONETRI_GLES3_HOST), so
+    // dasGlsl emits "#version 300 es" for the GLES3 EGL context. No user
+    // arguments are needed; parse_cli rejects anything it does not know.
     std::vector<char *> argv;
     argv.push_back((char *)"onetri");
     argv.push_back((char *)"engine/app.das");
     argv.push_back((char *)"--");
-    argv.push_back((char *)"emscripten");
     for (auto &a : extra_args) argv.push_back((char *)a.c_str());
     setCommandLineArguments(int(argv.size()), argv.data());
 
