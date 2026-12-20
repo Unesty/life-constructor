@@ -635,7 +635,10 @@ NDK. `onetri-android-arm64-v8a` is the phone build; the
 before the artifacts are accepted. The APK contains the daScript
 compiler/runtime, the native GLES3 host, and the editable `engine/`,
 `game/`, `maze/`, `models/` and `sounds/` tree — no WebView and no
-separate download. The launcher label is the triangle symbol `△`.
+separate download. The launcher label is the triangle symbol `△`. Local and CI builds use
+the same committed debug key, so new APKs install as updates. Uninstall
+once if Android reports a signature conflict with an earlier build that
+used a different CI-generated key.
 
 Local build (the script downloads the NDK/build-tools/platform and the
 pinned daScript source when they are not already present):

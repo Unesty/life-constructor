@@ -82,7 +82,10 @@ zip -q -9 base.apk "lib/$LIBABI/libonetri.so"
 
 # 5. align + sign (debug keystore, generated on the fly)
 "$BT/zipalign" -f 4 base.apk aligned.apk
-KS="${ANDROID_DEBUG_KEYSTORE:-$A/debug.keystore}"
+# A committed debug key keeps local and CI APKs on one signature, so a
+# newer build installs as an update instead of failing with
+# INSTALL_FAILED_UPDATE_INCOMPATIBLE. It is a debug key, not a release key.
+KS="${ANDROID_DEBUG_KEYSTORE:-$HERE/debug.keystore}"
 if [ ! -f "$KS" ]; then
   "$KEYTOOL" -genkeypair -keystore "$KS" -alias androiddebugkey \
     -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 \

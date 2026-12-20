@@ -55,7 +55,6 @@ jobs:
           path: |
             ${{ runner.temp }}/android/dascript
             ${{ runner.temp }}/android/dl
-            ${{ runner.temp }}/android/debug.keystore
           key: onetri-android-${{ matrix.abi }}-${{ runner.os }}-v0.6.5-${{ hashFiles('tools/android/patch_dascript.py', 'tools/android/mkandroid.sh') }}
 
       - name: Build the APK
