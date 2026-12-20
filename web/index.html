@@ -50,23 +50,14 @@
               border: 1px solid #7a3030; border-radius: 4px;
               font: 12px/1.45 monospace; white-space: pre-wrap; }
     body.failed #errors { display: block; }
-    /* Loading indicator: a triangle emoji sweeps left to right until the
-       game has drawn its first frame. */
-    #loading { position: fixed; z-index: 4; left: 50%; top: 50%;
-               width: min(280px, 70vw); height: 36px;
-               transform: translate(-50%, -50%); pointer-events: none; }
+    /* Loading indicator: the triangle's horizontal position is the actual
+       fraction of runtime + game bytes downloaded. Nothing else is drawn. */
+    #loading { position: fixed; z-index: 4; inset: 0; pointer-events: none; }
     #loading[hidden] { display: none; }
-    #loading-track { position: absolute; left: 0; right: 0; top: 50%;
-                     height: 2px; margin-top: -1px; border-radius: 2px;
-                     background: rgba(255, 255, 255, .18); }
     #loading-triangle { position: absolute; left: 0; top: 50%;
                         width: 28px; height: 28px; margin-top: -14px;
                         font-size: 24px; line-height: 28px; text-align: center;
-                        animation: loading-triangle 1.8s linear infinite; }
-    @keyframes loading-triangle {
-        from { left: 0; }
-        to   { left: calc(100% - 28px); }
-    }
+                        will-change: left, transform; }
 </style>
 </head>
 <body>
@@ -74,7 +65,7 @@
     <div id="framebox"></div>
 </div>
 <div id="loading" role="status" aria-live="polite" aria-label="Loading the game">
-    <div id="loading-track"><span id="loading-triangle" aria-hidden="true">🔺</span></div>
+    <span id="loading-triangle" aria-hidden="true">🔺</span>
 </div>
 <!-- Automation hooks. The page is a fullscreen canvas; these stay hidden
      and exist so the wasm/browser regression can drive the same program. -->
@@ -105,6 +96,13 @@
     var out = document.getElementById("console");
     var errOut = document.getElementById("errors");
     var loadingEl = document.getElementById("loading");
+    var loadingTriangle = document.getElementById("loading-triangle");
+
+    // Download progress. The runtime is the large gzip stream; the manifest
+    // carries byte sizes for every game file so the triangle can reflect
+    // real downloaded bytes, not a timer.
+    var runtimeReceived = 0, runtimeTotal = 0;
+    var filesReceived = 0, filesTotal = 0, filesUseBytes = true;
 
     function showError(text) {
         var d = document.createElement("div");
@@ -122,11 +120,53 @@
         if (cls === "err") showError(text);
     }
     function status(t) { statusEl.textContent = t || ""; }
+    function updateLoadingProgress() {
+        if (!loadingTriangle) return;
+        var total = runtimeTotal + filesTotal;
+        var received = runtimeReceived + filesReceived;
+        var p = total > 0 ? Math.min(1, received / total) : 0;
+        var pct = p * 100;
+        // At p=0 the triangle's left edge is at x=0; at p=1 its right edge
+        // is at x=window width. Nothing else is shown.
+        loadingTriangle.style.left = pct + "%";
+        loadingTriangle.style.transform = "translateX(-" + pct + "%)";
+    }
     function showLoading() {
-        if (loadingEl) loadingEl.hidden = false;
+        if (loadingEl) {
+            loadingEl.hidden = false;
+            updateLoadingProgress();
+        }
     }
     function hideLoading() {
         if (loadingEl) loadingEl.hidden = true;
+    }
+    function beginRuntimeDownload(r) {
+        runtimeTotal = Number(r.headers.get("Content-Length")) || 0;
+        runtimeReceived = 0;
+        updateLoadingProgress();
+    }
+    function countRuntime(n) {
+        runtimeReceived += n;
+        updateLoadingProgress();
+    }
+    // Re-emit a fetch body while counting compressed bytes as they arrive.
+    function countedBody(r, onCount) {
+        if (!r.body || typeof r.body.getReader !== "function") return null;
+        var reader = r.body.getReader();
+        return new ReadableStream({
+            start: function (controller) {
+                function pump() {
+                    return reader.read().then(function (part) {
+                        if (part.done) { controller.close(); return; }
+                        onCount(part.value.byteLength);
+                        controller.enqueue(part.value);
+                        return pump();
+                    });
+                }
+                return pump();
+            },
+            cancel: function (reason) { return reader.cancel(reason); }
+        });
     }
 
     // ---- runtime module: fetch, gunzip, compile ONCE ---------------------
@@ -141,7 +181,16 @@
                 if (typeof DecompressionStream !== "function") {
                     throw new Error("this browser lacks DecompressionStream");
                 }
-                return r.arrayBuffer()
+                beginRuntimeDownload(r);
+                var body = countedBody(r, countRuntime);
+                var compressed = body
+                    ? new Response(body).arrayBuffer()
+                    : r.arrayBuffer().then(function (buf) {
+                        runtimeReceived = runtimeTotal || buf.byteLength;
+                        updateLoadingProgress();
+                        return buf;
+                    });
+                return compressed
                     .then(function (buf) {
                         var ds = new DecompressionStream("gzip");
                         return new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer();
@@ -161,8 +210,10 @@
                     if (typeof WebAssembly.compileStreaming === "function" &&
                         typeof DecompressionStream === "function" && r.body) {
                         status("downloading + compiling runtime…");
+                        beginRuntimeDownload(r);
+                        var body = countedBody(r, countRuntime) || r.body;
                         var wasm = new Response(
-                            r.body.pipeThrough(new DecompressionStream("gzip")),
+                            body.pipeThrough(new DecompressionStream("gzip")),
                             { headers: { "Content-Type": "application/wasm" } });
                         return WebAssembly.compileStreaming(wasm).catch(function () {
                             // Older engines can reject a streamed response even
@@ -202,16 +253,30 @@
     var BIN_DIRS = ["models", "sounds"];
     function listFiles() {
         // The manifest is generated at build time (mkweb.py) into files.json.
+        // It carries each file's byte size so the loading triangle can show
+        // real download progress.
         return fetch("files.json").then(function (r) {
             if (!r.ok) throw new Error("HTTP " + r.status + " fetching files.json");
             return r.json();
+        }).then(function (manifest) {
+            var entries = Array.isArray(manifest)
+                ? manifest.map(function (name) { return { name: name, size: 0 }; })
+                : (manifest.files || []);
+            filesReceived = 0;
+            filesTotal = 0;
+            entries.forEach(function (e) { filesTotal += e.size || 0; });
+            filesUseBytes = filesTotal > 0;
+            if (!filesUseBytes) filesTotal = entries.length;
+            updateLoadingProgress();
+            return entries;
         });
     }
     function loadAll() {
         var cache = null;
         return function () {
             if (cache) return Promise.resolve(cache);
-            return listFiles().then(function (names) {
+            return listFiles().then(function (entries) {
+                var names = entries.map(function (e) { return e.name; });
                 var files = {};
                 // Do not fire the whole manifest at the browser at once:
                 // dozens of simultaneous fetches can exhaust the renderer's
@@ -222,6 +287,8 @@
                         if (!r.ok) throw new Error("HTTP " + r.status + " fetching " + name);
                         return r.arrayBuffer();
                     }).then(function (buf) {
+                        filesReceived += filesUseBytes ? buf.byteLength : 1;
+                        updateLoadingProgress();
                         // Binary assets must stay bytes: decoding the WAV
                         // through TextDecoder corrupts it and the audio
                         // decoder rejects it (the TTS selftest caught this).

@@ -156,8 +156,10 @@ def main():
                 names.append("%s/%s" % (d, fn))
     for fn in cache_names:
         names.append("cache/" + fn)
+    entries = [{"name": name, "size": os.path.getsize(os.path.join(WEB, name))}
+               for name in names]
     with open(os.path.join(WEB, "files.json"), "w", newline="\n") as f:
-        json.dump(names, f, indent=1)
+        json.dump({"files": entries}, f, indent=1)
         f.write("\n")
     # 6. summary
     n_src = sum(len(files) for d in COPY_DIRS
