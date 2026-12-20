@@ -711,8 +711,10 @@ static int run_game(const std::string &base, const std::vector<std::string> &ext
             LOGE("%s", reportError(err.at, err.what, err.extra, err.fixme, err.cerr).c_str());
         return 1;
     }
+    LOGI("dascript compiled");
     auto pctx = SimulateWithErrReport(program, tout);
     if (!pctx) { LOGE("simulate failed"); return 1; }
+    LOGI("dascript running");
     auto fn = pctx->findFunction("main");
     if (!fn) { LOGE("main not found"); return 1; }
     pctx->restart();

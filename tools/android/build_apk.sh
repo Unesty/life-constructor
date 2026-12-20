@@ -43,8 +43,12 @@ rm -rf "$OUT/assets"
 cp -r "$ASRC/assets" "$OUT/assets"
 rm -rf "$OUT/assets/modules/glfw_sdk" "$OUT/assets/modules/dasStbImage"
 rm -f "$OUT"/assets/modules/*/*.shared_module
-rm -f "$OUT"/assets/modules/*/*.manifest
 rm -f "$OUT"/assets/modules/*/.das_module
+# Host smoke-test artifacts must not leak into the APK: aapt2 silently
+# drops dotfiles/dot-directories and some *.manifest files, which would
+# leave dirlist.txt pointing at assets that are not in the package.
+rm -rf "$OUT/assets/.cache"
+find "$OUT/assets" -name '*.manifest' -delete
 
 # 2. regenerate dirlist for the pruned tree
 python3 - "$OUT/assets" <<'PY'

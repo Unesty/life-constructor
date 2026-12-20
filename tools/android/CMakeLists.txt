@@ -21,6 +21,11 @@ set(NDK "${_ndk_default}" CACHE PATH "Android NDK root")
 set(DASBD "${DAS}/build_android" CACHE PATH "dascript build dir")
 set(MA "${DASBD}/_deps/miniaudio-src")
 
+# The GLES3-host platform macro must reach EVERY static lib compiled here
+# (the runtime library is built by mkandroid.sh with the same define),
+# so define it before creating any target below.
+add_compile_definitions(ONETRI_GLES3_HOST)
+
 # android_native_app_glue (the NativeActivity C glue)
 add_library(appglue STATIC ${NDK}/sources/android/native_app_glue/android_native_app_glue.c)
 target_include_directories(appglue INTERFACE ${NDK}/sources/android/native_app_glue)
@@ -46,9 +51,6 @@ target_include_directories(dasstbimage PRIVATE
     ${DASBD}/include ${DAS_STB})
 target_compile_options(dasstbimage PRIVATE -w)
 
-# the GLES3-host platform macro must reach EVERY static lib compiled here
-# (dasopengl's main.cpp stub-guard) and the monolith itself
-add_compile_definitions(ONETRI_GLES3_HOST)
 add_library(onetri SHARED onetri_android.cpp)
 # NativeActivity looks ANativeActivity_onCreate up by name at load time;
 # nothing references it, so force the glue object into the link

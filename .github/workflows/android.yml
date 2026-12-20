@@ -1,9 +1,7 @@
-# Build the native Android APK and publish it as a workflow artifact.
-#
-# The APK contains the daScript interpreter and the game sources. On the
-# device the editable tree is extracted to app-specific external storage
-# (Android/data/io.daslang.onetri/files), so users can edit .das files over
-# USB/MTP or adb without root or a storage permission.
+# Build the native Android APKs, verify their contents, and smoke-test the
+# x86_64 build on an emulator. The APKs contain the daScript
+# interpreter/compiler and the game sources; users edit those sources in
+# app-specific external storage without root.
 name: android
 
 on:
@@ -23,6 +21,10 @@ jobs:
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
     steps:
       - uses: actions/checkout@v4
 
@@ -39,8 +41,7 @@ jobs:
       - uses: android-actions/setup-android@v4
         with:
           # The runner image already ships the SDK; skip the action's
-          # default package install (the old v3 default names the
-          # discontinued "tools" package and fails).
+          # default package install.
           packages: ''
 
       - name: Install Android SDK, build-tools and NDK
@@ -55,11 +56,14 @@ jobs:
             ${{ runner.temp }}/android/dascript
             ${{ runner.temp }}/android/dl
             ${{ runner.temp }}/android/debug.keystore
-          key: onetri-android-${{ runner.os }}-v0.6.5-${{ hashFiles('tools/android/patch_dascript.py', 'tools/android/mkandroid.sh') }}
+          key: onetri-android-${{ matrix.abi }}-${{ runner.os }}-v0.6.5-${{ hashFiles('tools/android/patch_dascript.py', 'tools/android/mkandroid.sh') }}
 
       - name: Build the APK
         env:
           ANDROID_BUILD_DIR: ${{ runner.temp }}/android
+          ANDROID_ABI: ${{ matrix.abi }}
+          ANDROID_APK_SRC: ${{ runner.temp }}/android/apk_src-${{ matrix.abi }}
+          ANDROID_APK_OUTPUT: ${{ github.workspace }}/release/onetri-${{ matrix.abi }}.apk
           ONETRI_WS: ${{ github.workspace }}
         run: |
           export ANDROID_NDK_DIR="$ANDROID_HOME/ndk/26.3.11579264"
@@ -69,14 +73,56 @@ jobs:
 
       - name: Verify the APK
         run: |
-          test -s release/onetri-android.apk
-          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs release/onetri-android.apk
-          python3 tools/android/verify_apk.py release/onetri-android.apk
+          test -s "release/onetri-${{ matrix.abi }}.apk"
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs "release/onetri-${{ matrix.abi }}.apk"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump badging "release/onetri-${{ matrix.abi }}.apk" | grep -F "application: label='△'"
+          python3 tools/android/verify_apk.py "release/onetri-${{ matrix.abi }}.apk" "${{ matrix.abi }}"
 
       - name: Upload the APK
         uses: actions/upload-artifact@v4
         with:
-          name: onetri-android-apk
-          path: release/onetri-android.apk
+          name: onetri-android-${{ matrix.abi }}
+          path: release/onetri-${{ matrix.abi }}.apk
           if-no-files-found: error
+          retention-days: 30
+
+  launch-test:
+    needs: apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the x86_64 APK
+        uses: actions/download-artifact@v4
+        with:
+          name: onetri-android-x86_64
+          path: artifacts
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Launch on an Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          disk-size: 4096M
+          emulator-options: -no-window -no-snapshot -no-boot-anim -noaudio -gpu swiftshader_indirect
+          disable-animations: true
+          script: bash tools/android/ci_launch.sh artifacts/onetri-x86_64.apk
+
+      - name: Upload the launch log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-launch-log
+          path: android-launch-log.txt
+          if-no-files-found: warn
           retention-days: 30

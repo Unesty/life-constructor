@@ -26,6 +26,7 @@ NDK="${ANDROID_NDK_DIR:-$A/ndk}"
 BT="${ANDROID_BT_DIR:-$A/bt}"
 PLAT="${ANDROID_PLATFORM_JAR:-$A/pf_dir/android-33-ext5/android.jar}"
 APK_SRC="${ANDROID_APK_SRC:-$A/apk_src}"
+ABI="${ANDROID_ABI:-arm64-v8a}"
 export ONETRI_WS="$WS" ANDROID_BUILD_DIR="$A" ANDROID_DAS_ROOT="$DAS"
 export ANDROID_NDK_DIR="$NDK" ANDROID_BT_DIR="$BT" ANDROID_PLATFORM_JAR="$PLAT"
 export ANDROID_APK_SRC="$APK_SRC"
@@ -92,9 +93,17 @@ fi
 
 # ---- step6: configure the Android daScript libraries -------------------
 DASBD="$DAS/build_android"
+# ONETRI_GLES3_HOST must be defined while building daScript itself:
+# get_platform_name() then folds to "emscripten", so opengl_boost's
+# compile-time WEBGL_BUILD drops the desktop-only GL 4.5 DSA calls.
+# Without it the APK compiles but fails on the device with
+# "no matching function" for glTextureParameteri, glNamedBufferData,
+# glCreateBuffers and friends.
 cmake -S "$DAS" -B "$DASBD" -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
-  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DCMAKE_BUILD_TYPE=Release \
+  -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-26 -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_FLAGS=-DONETRI_GLES3_HOST \
+  -DCMAKE_CXX_FLAGS=-DONETRI_GLES3_HOST \
   -DDAS_GLFW_DISABLED=ON -DDAS_IMGUI_DISABLED=ON -DDAS_HV_DISABLED=ON \
   -DDAS_VULKAN_DISABLED=ON -DDAS_CUDA_DISABLED=ON -DDAS_MESHOPTIMIZER_DISABLED=ON \
   -DDAS_STBIMAGE_DISABLED=ON -DDAS_STDDLG_DISABLED=ON -DDAS_TERMINAL_DISABLED=ON \
@@ -111,7 +120,7 @@ mkdir -p "$APK_SRC"
 cp "$HERE/onetri_android.cpp" "$HERE/CMakeLists.txt" "$APK_SRC/"
 cmake -S "$APK_SRC" -B "$APK_SRC/build" -G Ninja \
   -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
-  -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-26 -DCMAKE_BUILD_TYPE=Release \
+  -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-26 -DCMAKE_BUILD_TYPE=Release \
   -DDAS="$DAS" -DDASBD="$DASBD" -DNDK="$NDK"
 cmake --build "$APK_SRC/build" --parallel 2
 ls -la "$APK_SRC/build/libonetri.so"
@@ -129,6 +138,6 @@ if [ -n "$HOST_DASLANG" ] && [ -x "$HOST_DASLANG" ]; then
 else
   echo "host smoke skipped (no desktop daslang)"
 fi
-bash "$HERE/build_apk.sh"
+bash "$HERE/build_apk.sh" "$APK_SRC" "$APK_SRC" "$ABI"
 echo MKANDROID_DONE
 ls -la "${ANDROID_APK_OUTPUT:-$WS/release/onetri-android.apk}"

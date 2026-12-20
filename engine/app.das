@@ -257,6 +257,7 @@ def gl_loop {
     I3.shot(g_shot_path, g_shot_frame)
     I3.shot_dir(g_shot_dir, g_shot_dfrom, g_shot_dto)
     gm_init()
+    print("ONETRI ready\n")
     if (g_start_menu) {
         gm_start_menu(g_menu_select)
     }
