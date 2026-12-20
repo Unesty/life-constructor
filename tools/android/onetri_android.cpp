@@ -471,6 +471,13 @@ static void ot_glfw_get_cursor_pos(GLFWwindow *, double *x, double *y) {
 static int ot_glfw_get_mouse_button(GLFWwindow *, int btn) {
     return btn == 0 && onetri::g_touch_down ? 1 : 0;
 }
+static void ot_glfw_set_cursor_pos(GLFWwindow *, double x, double y) {
+    // The engine uses this to recenter the look cursor; on touch there is
+    // no pointer to warp, so just keep the logical position in sync.
+    onetri::g_mouse_x = float(x);
+    onetri::g_mouse_y = float(y);
+}
+static void ot_glfw_set_window_title(GLFWwindow *, const char *) {}
 static int ot_glfw_get_key(GLFWwindow *, int key) {
     return key == 256 && onetri::g_back_down ? 1 : 0;   // VK_ESCAPE = back button
 }
@@ -502,6 +509,42 @@ public:
         addConstant<int>(*this, "GLFW_OPENGL_COMPAT_PROFILE", 0x00032002);
         addConstant<int>(*this, "GLFW_OPENGL_FORWARD_COMPAT", 0x00022003);
         addConstant<int>(*this, "GLFW_CONTEXT_DEBUG", 0x00022006);
+        addConstant<int>(*this, "GLFW_SAMPLES", 0x0002100D);
+        addConstant<int>(*this, "GLFW_CURSOR", 0x00033001);
+        addConstant<int>(*this, "GLFW_CURSOR_NORMAL", 0x00034001);
+        addConstant<int>(*this, "GLFW_CURSOR_DISABLED", 0x00034003);
+        // keys the game reads (values are the GLFW/USB key codes)
+        const struct { const char * name; int value; } keys[] = {
+            {"GLFW_KEY_SPACE", 32}, {"GLFW_KEY_APOSTROPHE", 39},
+            {"GLFW_KEY_COMMA", 44}, {"GLFW_KEY_MINUS", 45},
+            {"GLFW_KEY_PERIOD", 46}, {"GLFW_KEY_SLASH", 47},
+            {"GLFW_KEY_0", 48}, {"GLFW_KEY_1", 49}, {"GLFW_KEY_2", 50},
+            {"GLFW_KEY_3", 51}, {"GLFW_KEY_4", 52}, {"GLFW_KEY_5", 53},
+            {"GLFW_KEY_6", 54}, {"GLFW_KEY_7", 55}, {"GLFW_KEY_8", 56},
+            {"GLFW_KEY_9", 57}, {"GLFW_KEY_SEMICOLON", 59},
+            {"GLFW_KEY_EQUAL", 61},
+            {"GLFW_KEY_A", 65}, {"GLFW_KEY_B", 66}, {"GLFW_KEY_C", 67},
+            {"GLFW_KEY_D", 68}, {"GLFW_KEY_E", 69}, {"GLFW_KEY_F", 70},
+            {"GLFW_KEY_G", 71}, {"GLFW_KEY_H", 72}, {"GLFW_KEY_I", 73},
+            {"GLFW_KEY_J", 74}, {"GLFW_KEY_K", 75}, {"GLFW_KEY_L", 76},
+            {"GLFW_KEY_M", 77}, {"GLFW_KEY_N", 78}, {"GLFW_KEY_O", 79},
+            {"GLFW_KEY_P", 80}, {"GLFW_KEY_Q", 81}, {"GLFW_KEY_R", 82},
+            {"GLFW_KEY_S", 83}, {"GLFW_KEY_T", 84}, {"GLFW_KEY_U", 85},
+            {"GLFW_KEY_V", 86}, {"GLFW_KEY_W", 87}, {"GLFW_KEY_X", 88},
+            {"GLFW_KEY_Y", 89}, {"GLFW_KEY_Z", 90},
+            {"GLFW_KEY_ESCAPE", 256}, {"GLFW_KEY_ENTER", 257},
+            {"GLFW_KEY_TAB", 258}, {"GLFW_KEY_BACKSPACE", 259},
+            {"GLFW_KEY_INSERT", 260}, {"GLFW_KEY_DELETE", 261},
+            {"GLFW_KEY_RIGHT", 262}, {"GLFW_KEY_LEFT", 263},
+            {"GLFW_KEY_DOWN", 264}, {"GLFW_KEY_UP", 265},
+            {"GLFW_KEY_PAGE_UP", 266}, {"GLFW_KEY_PAGE_DOWN", 267},
+            {"GLFW_KEY_HOME", 268}, {"GLFW_KEY_END", 269},
+            {"GLFW_KEY_LEFT_SHIFT", 340}, {"GLFW_KEY_LEFT_CONTROL", 341},
+            {"GLFW_KEY_LEFT_ALT", 342},
+            {"GLFW_KEY_RIGHT_SHIFT", 344}, {"GLFW_KEY_RIGHT_CONTROL", 345},
+            {"GLFW_KEY_RIGHT_ALT", 346},
+        };
+        for (const auto &k : keys) addConstant<int>(*this, k.name, k.value);
         // opaque handle types need module-local annotations, exactly like the
         // generated dasGLFW does (dasGLFW.dummy.add.inc) - makeHandleType looks
         // them up in the owning module first
@@ -527,6 +570,10 @@ public:
             SideEffects::accessExternal, "ot_glfw_get_time");
         addExtern<DAS_BIND_FUN(ot_glfw_get_cursor_pos)>(*this, lib, "glfwGetCursorPos",
             SideEffects::modifyExternal, "ot_glfw_get_cursor_pos");
+        addExtern<DAS_BIND_FUN(ot_glfw_set_cursor_pos)>(*this, lib, "glfwSetCursorPos",
+            SideEffects::modifyExternal, "ot_glfw_set_cursor_pos");
+        addExtern<DAS_BIND_FUN(ot_glfw_set_window_title)>(*this, lib, "glfwSetWindowTitle",
+            SideEffects::modifyExternal, "ot_glfw_set_window_title");
         addExtern<DAS_BIND_FUN(ot_glfw_get_mouse_button)>(*this, lib, "glfwGetMouseButton",
             SideEffects::accessExternal, "ot_glfw_get_mouse_button");
         addExtern<DAS_BIND_FUN(ot_glfw_get_key)>(*this, lib, "glfwGetKey",
