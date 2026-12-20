@@ -65,8 +65,13 @@ var rimpl_shot_taken  = false
 // ========================================================================
 // GL backend (desktop)
 // ========================================================================
-var @in @location v_position : float2
-var @in @location v_color : float3
+// Explicit attribute locations are REQUIRED: the GLSL linker is free to
+// assign its own locations to unqualified inputs, and some GLES3 drivers
+// (Android) pick the reverse order (v_position=1, v_color=0), which makes
+// the engine's bind_vertex_buffer(0/1) feed positions from color and
+// collapse every triangle to a point - the Android black screen.
+var @in @location = 0 v_position : float2
+var @in @location = 1 v_color : float3
 var @inout f_color : float3
 var @out f_FragColor : float4
 

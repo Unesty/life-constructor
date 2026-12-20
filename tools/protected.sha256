@@ -2,7 +2,7 @@
 # Regenerate with: python3 tools/integrity_check.py --update
 # A changed file here must be reviewed; this file changes in the same diff.
 4967c26bb37f9dfbdea7de7cf739e0db82270f1a1c858a3be50fd70be8b9857c  .github/CODEOWNERS
-f3e02d6fbefb1495360d149f0daa4d4b6e7a8dc185b768eadf780b4da174afd3  .github/workflows/android.yml
+2f430654b2efb21264c2e7cc6d921964a7ef61f7a2f5e2b49256098217f4a8b8  .github/workflows/android.yml
 da6635b366f8de1a0d597695b62c7028a95b158a647a362a0e42dd7eabea94b5  .github/workflows/pages.yml
 68d3665d79db4f4800e506c6487efc9bd79b5ce5297802195a5d971307ead662  .github/workflows/verify.yml
 85bea05a81a71e6cf10bdd735b33b7b4e88745ffca4b05b777d6fae0c56c853d  CMakeLists.txt
@@ -27,7 +27,7 @@ b67dae3f54bbbdbb1ff5cd08321bc00fd7e28e5eabf68bde2530fcde51aa566a  engine/audio_o
 451aadc1451c316312561ecee1fd7d83de8d50a875a27dcc237ea1014d742bba  engine/debug_polytest.das
 5e8db18c759e2da71e0c390c276a6f9409e415e4264bcd2b31317a2da9c907d5  engine/input.das
 ed04be54ef62b3e193fc01a870177715e6c4a7a6140fd6d4c9acee24ada6283b  engine/pixfont.das
-b0372a596cfaf6402551f01a33b30c427900d752e42ea633fe53e70e6f4f04ff  engine/render.das
+5446e92f77818ff1b441ae04169e88113e4d7244dfce6536bda30224c956d41e  engine/render.das
 d101de4b123f1197880a03b5fa83b195cb5a7e00bb80b58a2c51b003e809fc4b  engine/sandbox_api.das
 66913bf29706b200bf1e83c8e5e57c229c72b3bd2023b95b61cac7a188afa6a7  engine/selftest.das
 ac0c54a60f2d48f91b22c87852bff082fe2718600408e14a22cbfd3f3817ea1e  engine/sfx.das
