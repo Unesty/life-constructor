@@ -6,8 +6,18 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # hits undefined typeinfo for the das base classes
 add_compile_options(-fno-rtti)
 
-set(DAS "/var/tmp/android/dascript")
-set(NDK "/var/tmp/android/ndk")
+# Local builds default to /var/tmp/android; CI supplies the same paths
+# through the environment (or -DDAS/-DNDK).
+set(_das_default "/var/tmp/android/dascript")
+if(DEFINED ENV{ANDROID_DAS_ROOT})
+    set(_das_default "$ENV{ANDROID_DAS_ROOT}")
+endif()
+set(DAS "${_das_default}" CACHE PATH "patched daScript source tree")
+set(_ndk_default "/var/tmp/android/ndk")
+if(DEFINED ENV{ANDROID_NDK_DIR})
+    set(_ndk_default "$ENV{ANDROID_NDK_DIR}")
+endif()
+set(NDK "${_ndk_default}" CACHE PATH "Android NDK root")
 set(DASBD "${DAS}/build_android" CACHE PATH "dascript build dir")
 set(MA "${DASBD}/_deps/miniaudio-src")
 

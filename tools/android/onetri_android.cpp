@@ -599,12 +599,24 @@ static void mkdirs(const std::string &p) {
     }
 }
 
-static void extract_assets(android_app *app) {
-    std::string base = app->activity->internalDataPath;
+// The editable das_root lives in app-specific external storage. It needs
+// no permissions and is reachable over USB/MTP or adb without root:
+//   Android/data/io.daslang.onetri/files/
+// Fall back to internal storage only if the device has no external files
+// directory at all.
+static std::string writable_data_path(android_app *app) {
+    const char *ext = app->activity->externalDataPath;
+    if (ext && *ext) return std::string(ext);
+    LOGI("external data path unavailable; using internal storage");
+    return app->activity->internalDataPath;
+}
+
+// Extract the APK's asset tree once, then preserve user edits. Existing
+// files are never overwritten; deleting a file (or the whole tree) and
+// restarting restores the APK original. dirlist.txt and the editing
+// instructions are refreshed because they are metadata, not game code.
+static void extract_assets(android_app *app, const std::string &base) {
     mkdirs(base);
-    std::string marker = base + "/assets_done.txt";
-    struct stat st;
-    if (stat(marker.c_str(), &st) == 0) { LOGI("assets already extracted"); return; }
     AAssetManager *am = app->activity->assetManager;
     AAsset *ld = AAssetManager_open(am, "dirlist.txt", AASSET_MODE_BUFFER);
     if (!ld) { LOGE("no dirlist.txt asset"); return; }
@@ -613,7 +625,7 @@ static void extract_assets(android_app *app) {
     std::string list(data, len);
     AAsset_close(ld);
     size_t pos = 0;
-    int n = 0;
+    int n = 0, kept = 0;
     while (pos <= list.size()) {
         size_t e = list.find('\n', pos);
         if (e == std::string::npos) e = list.size();
@@ -623,27 +635,36 @@ static void extract_assets(android_app *app) {
             std::string dst = base + "/" + path;
             std::string dir = dst.substr(0, dst.find_last_of('/'));
             if (!dir.empty()) mkdirs(dir);
-            AAsset *a = AAssetManager_open(am, path.c_str(), AASSET_MODE_STREAMING);
-            if (a) {
-                FILE *f = fopen(dst.c_str(), "wb");
-                if (f) {
-                    char buf[65536];
-                    int r;
-                    while ((r = AAsset_read(a, buf, sizeof(buf))) > 0) fwrite(buf, 1, r, f);
-                    fclose(f);
-                    n++;
-                }
-                AAsset_close(a);
+            bool metadata = (path == "dirlist.txt" || path == "EDIT_DASCRIPT.txt");
+            struct stat st;
+            if (!metadata && stat(dst.c_str(), &st) == 0) {
+                kept++;
             } else {
-                LOGE("asset missing: %s", path.c_str());
+                AAsset *a = AAssetManager_open(am, path.c_str(), AASSET_MODE_STREAMING);
+                if (a) {
+                    FILE *f = fopen(dst.c_str(), "wb");
+                    if (f) {
+                        char buf[65536];
+                        int r;
+                        while ((r = AAsset_read(a, buf, sizeof(buf))) > 0)
+                            fwrite(buf, 1, r, f);
+                        fclose(f);
+                        chmod(dst.c_str(), 0664);
+                        n++;
+                    } else {
+                        LOGE("cannot write %s", dst.c_str());
+                    }
+                    AAsset_close(a);
+                } else {
+                    LOGE("asset missing: %s", path.c_str());
+                }
             }
         }
         if (e == list.size()) break;
         pos = e + 1;
     }
-    LOGI("extracted %d asset files", n);
-    FILE *f = fopen(marker.c_str(), "w");
-    if (f) { fprintf(f, "done\n"); fclose(f); }
+    LOGI("extracted %d asset files, kept %d existing files in %s",
+         n, kept, base.c_str());
 }
 #endif // ONETRI_DESKTOP_HARNESS
 
@@ -734,8 +755,10 @@ extern "C" void android_main(android_app *app) {
         if (ident >= 0 && source) source->process(app, source);
     }
     if (app->window && !app->destroyRequested && !onetri::g_user_close) {
-        onetri::extract_assets(app);
-        onetri::run_game(app->activity->internalDataPath, {});
+        std::string base = onetri::writable_data_path(app);
+        LOGI("editable das root: %s", base.c_str());
+        onetri::extract_assets(app, base);
+        onetri::run_game(base, {});
         ANativeActivity_finish(app->activity);
     }
     // keep the poll loop alive until the system destroys the activity

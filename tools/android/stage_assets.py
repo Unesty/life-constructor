@@ -12,10 +12,12 @@
 # (glfw_sdk/, dasStbImage/, *.shared_module) - build_apk.sh prunes them.
 import os, shutil
 
-REPO = "/var/tmp/android/dascript"
-WS   = "/home/user/onetri"
-OUT  = "/var/tmp/android/apk_src/assets"
 HERE = os.path.dirname(os.path.abspath(__file__))
+WS   = os.environ.get("ONETRI_WS") or os.path.abspath(os.path.join(HERE, "..", ".."))
+A    = os.environ.get("ANDROID_BUILD_DIR", "/var/tmp/android")
+REPO = os.environ.get("ANDROID_DAS_ROOT", os.path.join(A, "dascript"))
+OUT  = os.environ.get("ANDROID_APK_ASSETS") or os.path.join(
+    os.environ.get("ANDROID_APK_SRC", os.path.join(A, "apk_src")), "assets")
 
 def copy(src, dst):
     os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -65,6 +67,12 @@ total += 1
 copy(os.path.join(HERE, "onetri.das_project"), os.path.join(OUT, "onetri.das_project"))
 total += 1
 
+# 3c. user-facing editing instructions. The Android host extracts the
+# tree to app-specific external storage, which is writable over USB/MTP or
+# adb without root; this file explains the workflow next to the sources.
+copy(os.path.join(HERE, "EDIT_DASCRIPT.txt"), os.path.join(OUT, "EDIT_DASCRIPT.txt"))
+total += 1
+
 # 4. the game tree
 for d in ("engine", "game", "models", "sounds"):
     total += copy_dir(os.path.join(WS, d), os.path.join(OUT, d), None)
@@ -73,18 +81,22 @@ for d in ("engine", "game", "models", "sounds"):
 #    the SDK shared modules let the desktop daslang satisfy the native
 #    requires during the host smoke test - they are x86 binaries here.
 SDKM = os.path.join(WS, "sdk", "modules")
-for mod, fn in (("dasAudio", "dasModuleAudio.shared_module"),
-                ("dasOpenGL", "dasModuleOpenGL.shared_module")):
-    copy(os.path.join(SDKM, mod, fn), os.path.join(OUT, "modules", mod, fn))
-    total += 1
-shutil.copytree(os.path.join(SDKM, "dasGlfw"), os.path.join(OUT, "modules", "glfw_sdk"))
-total += sum(len(f) for _, _, f in os.walk(os.path.join(OUT, "modules", "glfw_sdk")))
-shutil.copytree(os.path.join(SDKM, "dasStbImage"), os.path.join(OUT, "modules", "dasStbImage"))
-total += sum(len(f) for _, _, f in os.walk(os.path.join(OUT, "modules", "dasStbImage")))
+if os.path.isdir(SDKM):
+    for mod, fn in (("dasAudio", "dasModuleAudio.shared_module"),
+                    ("dasOpenGL", "dasModuleOpenGL.shared_module")):
+        copy(os.path.join(SDKM, mod, fn), os.path.join(OUT, "modules", mod, fn))
+        total += 1
+    shutil.copytree(os.path.join(SDKM, "dasGlfw"), os.path.join(OUT, "modules", "glfw_sdk"))
+    total += sum(len(f) for _, _, f in os.walk(os.path.join(OUT, "modules", "glfw_sdk")))
+    shutil.copytree(os.path.join(SDKM, "dasStbImage"), os.path.join(OUT, "modules", "dasStbImage"))
+    total += sum(len(f) for _, _, f in os.walk(os.path.join(OUT, "modules", "dasStbImage")))
+else:
+    print("desktop smoke modules skipped (no staged SDK)")
 
 # sanity: the game's require graph must resolve inside this tree
 must = [
     "onetri.das_project",
+    "EDIT_DASCRIPT.txt",
     "daslib/clargs.das", "daslib/fio.das", "daslib/strings_boost.das",
     "daslib/strings_convert.das", "daslib/safe_addr.das", "daslib/rtti.das",
     "daslib/base64.das", "daslib/jobque_boost.das",

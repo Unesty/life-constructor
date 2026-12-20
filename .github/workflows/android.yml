@@ -1,0 +1,77 @@
+# Build the native Android APK and publish it as a workflow artifact.
+#
+# The APK contains the daScript interpreter and the game sources. On the
+# device the editable tree is extracted to app-specific external storage
+# (Android/data/io.daslang.onetri/files), so users can edit .das files over
+# USB/MTP or adb without root or a storage permission.
+name: android
+
+on:
+  push:
+    branches: [main, master, onetri-sandbox-audit-20261216]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build bison flex unzip zip curl python3
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK, build-tools and NDK
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "platforms;android-33" "build-tools;34.0.0" "ndk;26.3.11579264"
+
+      - name: Cache the patched daScript build and debug key
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/android/dascript
+            ${{ runner.temp }}/android/dl
+            ${{ runner.temp }}/android/debug.keystore
+          key: onetri-android-${{ runner.os }}-v0.6.5-${{ hashFiles('tools/android/patch_dascript.py', 'tools/android/mkandroid.sh') }}
+
+      - name: Build the APK
+        env:
+          ANDROID_BUILD_DIR: ${{ runner.temp }}/android
+          ONETRI_WS: ${{ github.workspace }}
+        run: |
+          export ANDROID_NDK_DIR="$ANDROID_HOME/ndk/26.3.11579264"
+          export ANDROID_BT_DIR="$ANDROID_HOME/build-tools/34.0.0"
+          export ANDROID_PLATFORM_JAR="$ANDROID_HOME/platforms/android-33/android.jar"
+          bash tools/android/mkandroid.sh
+
+      - name: Verify the APK
+        run: |
+          test -s release/onetri-android.apk
+          "$ANDROID_HOME/build-tools/34.0.0/apksigner" verify --print-certs release/onetri-android.apk
+          python3 tools/android/verify_apk.py release/onetri-android.apk
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: onetri-android-apk
+          path: release/onetri-android.apk
+          if-no-files-found: error
+          retention-days: 30

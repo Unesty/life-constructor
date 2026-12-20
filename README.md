@@ -627,6 +627,45 @@ stack (stop/resume) is engine logic and unchanged.
 Browsers: Chrome 137+, Firefox 131+, Safari 18.4+; interactive pacing
 additionally requires JSPI support (see above).
 
+## Android
+
+`.github/workflows/android.yml` builds a native arm64 APK with the
+Android NDK and uploads it as the `onetri-android-apk` workflow artifact.
+The APK contains the daScript compiler/runtime, the native GLES3 host,
+and the editable `engine/`, `game/`, `maze/`, `models/` and `sounds/`
+tree — no WebView and no separate download.
+
+Local build (the script downloads the NDK/build-tools/platform and the
+pinned daScript source when they are not already present):
+
+```sh
+bash tools/android/mkandroid.sh
+# APK: release/onetri-android.apk
+```
+
+The device keeps a **user-writable copy** of the daScript sources in its
+app-specific external files directory:
+
+```
+Android/data/io.daslang.onetri/files/
+```
+
+No root, no storage permission and no network are needed to edit them.
+Open the folder over USB/MTP, or use `adb`:
+
+```sh
+adb pull /sdcard/Android/data/io.daslang.onetri/files/onetri .
+# edit onetri/game/*.das or onetri/engine/*.das
+adb push onetri/. /sdcard/Android/data/io.daslang.onetri/files/
+```
+
+The game is compiled from that folder on every launch. Existing files
+are never overwritten by an app update; delete a file (or the folder
+contents) and restart to restore the APK originals. An
+`EDIT_DASCRIPT.txt` with these instructions is placed next to the
+sources on the device. CI checks that the APK contains the editable
+tree, the arm64 library and no broad storage permission.
+
 ## Release package
 
 `python3 tools/mkrelease.py` (also stage 7 of `verify_all.sh`) packs two
