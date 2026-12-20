@@ -149,24 +149,21 @@
         runtimeReceived += n;
         updateLoadingProgress();
     }
-    // Re-emit a fetch body while counting compressed bytes as they arrive.
+    // Count compressed bytes as they arrive while leaving the stream that
+    // feeds WebAssembly.compileStreaming native. A JS-constructed wrapper
+    // stream can stall the streaming compiler in some browser versions.
     function countedBody(r, onCount) {
-        if (!r.body || typeof r.body.getReader !== "function") return null;
-        var reader = r.body.getReader();
-        return new ReadableStream({
-            start: function (controller) {
-                function pump() {
-                    return reader.read().then(function (part) {
-                        if (part.done) { controller.close(); return; }
-                        onCount(part.value.byteLength);
-                        controller.enqueue(part.value);
-                        return pump();
-                    });
-                }
+        if (!r.body || typeof r.body.tee !== "function") return null;
+        var branches = r.body.tee();
+        var reader = branches[0].getReader();
+        (function pump() {
+            return reader.read().then(function (part) {
+                if (part.done) return;
+                onCount(part.value.byteLength);
                 return pump();
-            },
-            cancel: function (reason) { return reader.cancel(reason); }
-        });
+            }).catch(function () { /* progress is best-effort */ });
+        })();
+        return branches[1];
     }
 
     // ---- runtime module: fetch, gunzip, compile ONCE ---------------------
