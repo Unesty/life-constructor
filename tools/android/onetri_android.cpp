@@ -601,14 +601,14 @@ static void mkdirs(const std::string &p) {
 
 // The editable das_root lives in app-specific external storage. It needs
 // no permissions and is reachable over USB/MTP or adb without root:
-//   Android/data/io.daslang.onetri/files/
+//   Android/data/io.daslang.onetri/files/onetri/
 // Fall back to internal storage only if the device has no external files
 // directory at all.
 static std::string writable_data_path(android_app *app) {
     const char *ext = app->activity->externalDataPath;
-    if (ext && *ext) return std::string(ext);
+    if (ext && *ext) return std::string(ext) + "/onetri";
     LOGI("external data path unavailable; using internal storage");
-    return app->activity->internalDataPath;
+    return std::string(app->activity->internalDataPath) + "/onetri";
 }
 
 // Extract the APK's asset tree once, then preserve user edits. Existing

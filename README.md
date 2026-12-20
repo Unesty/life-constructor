@@ -644,10 +644,10 @@ bash tools/android/mkandroid.sh
 ```
 
 The device keeps a **user-writable copy** of the daScript sources in its
-app-specific external files directory:
+app-specific external storage (run OneTri once to create it):
 
 ```
-Android/data/io.daslang.onetri/files/
+Android/data/io.daslang.onetri/files/onetri/
 ```
 
 No root, no storage permission and no network are needed to edit them.

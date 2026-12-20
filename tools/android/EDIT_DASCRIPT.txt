@@ -4,13 +4,13 @@ OneTri - editable daScript sources
 This folder is OneTri's writable das_root.  It is created in the app's
 external files directory and needs NO root access:
 
-    Android/data/io.daslang.onetri/files/
+    Android/data/io.daslang.onetri/files/onetri/
 
 Edit files here with a text editor over USB/MTP, or use adb:
 
     adb pull /sdcard/Android/data/io.daslang.onetri/files/onetri .
     # edit onetri/game/*.das, onetri/engine/*.das, ...
-    adb push onetri/. /sdcard/Android/data/io.daslang.onetri/files/
+    adb push onetri/. /sdcard/Android/data/io.daslang.onetri/files/onetri/
 
 The game is compiled from these files on every launch, so a change is
 used on the next start.  The APK keeps its own read-only originals.
