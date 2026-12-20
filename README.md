@@ -629,11 +629,13 @@ additionally requires JSPI support (see above).
 
 ## Android
 
-`.github/workflows/android.yml` builds a native arm64 APK with the
-Android NDK and uploads it as the `onetri-android-apk` workflow artifact.
-The APK contains the daScript compiler/runtime, the native GLES3 host,
-and the editable `engine/`, `game/`, `maze/`, `models/` and `sounds/`
-tree — no WebView and no separate download.
+`.github/workflows/android.yml` builds native APKs with the Android
+NDK. `onetri-android-arm64-v8a` is the phone build; the
+`onetri-android-x86_64` build is launched on an Android emulator in CI
+before the artifacts are accepted. The APK contains the daScript
+compiler/runtime, the native GLES3 host, and the editable `engine/`,
+`game/`, `maze/`, `models/` and `sounds/` tree — no WebView and no
+separate download. The launcher label is the triangle symbol `△`.
 
 Local build (the script downloads the NDK/build-tools/platform and the
 pinned daScript source when they are not already present):
@@ -656,7 +658,7 @@ Open the folder over USB/MTP, or use `adb`:
 ```sh
 adb pull /sdcard/Android/data/io.daslang.onetri/files/onetri .
 # edit onetri/game/*.das or onetri/engine/*.das
-adb push onetri/. /sdcard/Android/data/io.daslang.onetri/files/
+adb push onetri/. /sdcard/Android/data/io.daslang.onetri/files/onetri/
 ```
 
 The game is compiled from that folder on every launch. Existing files
@@ -664,7 +666,8 @@ are never overwritten by an app update; delete a file (or the folder
 contents) and restart to restore the APK originals. An
 `EDIT_DASCRIPT.txt` with these instructions is placed next to the
 sources on the device. CI checks that the APK contains the editable
-tree, the arm64 library and no broad storage permission.
+tree and no broad storage permission, then launches it on an emulator
+and waits for `ONETRI ready` (the first initialized renderer frame).
 
 ## Release package
 
