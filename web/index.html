@@ -50,11 +50,31 @@
               border: 1px solid #7a3030; border-radius: 4px;
               font: 12px/1.45 monospace; white-space: pre-wrap; }
     body.failed #errors { display: block; }
+    /* Loading indicator: a triangle emoji sweeps left to right until the
+       game has drawn its first frame. */
+    #loading { position: fixed; z-index: 4; left: 50%; top: 50%;
+               width: min(280px, 70vw); height: 36px;
+               transform: translate(-50%, -50%); pointer-events: none; }
+    #loading[hidden] { display: none; }
+    #loading-track { position: absolute; left: 0; right: 0; top: 50%;
+                     height: 2px; margin-top: -1px; border-radius: 2px;
+                     background: rgba(255, 255, 255, .18); }
+    #loading-triangle { position: absolute; left: 0; top: 50%;
+                        width: 28px; height: 28px; margin-top: -14px;
+                        font-size: 24px; line-height: 28px; text-align: center;
+                        animation: loading-triangle 1.8s linear infinite; }
+    @keyframes loading-triangle {
+        from { left: 0; }
+        to   { left: calc(100% - 28px); }
+    }
 </style>
 </head>
 <body>
 <div id="stage">
     <div id="framebox"></div>
+</div>
+<div id="loading" role="status" aria-live="polite" aria-label="Loading the game">
+    <div id="loading-track"><span id="loading-triangle" aria-hidden="true">🔺</span></div>
 </div>
 <!-- Automation hooks. The page is a fullscreen canvas; these stay hidden
      and exist so the wasm/browser regression can drive the same program. -->
@@ -84,12 +104,14 @@
     var fpsEl = document.getElementById("fps");
     var out = document.getElementById("console");
     var errOut = document.getElementById("errors");
+    var loadingEl = document.getElementById("loading");
 
     function showError(text) {
         var d = document.createElement("div");
         d.textContent = text;
         errOut.appendChild(d);
         document.body.classList.add("failed");
+        hideLoading();
     }
     function line(text, cls) {
         var d = document.createElement("div");
@@ -100,6 +122,12 @@
         if (cls === "err") showError(text);
     }
     function status(t) { statusEl.textContent = t || ""; }
+    function showLoading() {
+        if (loadingEl) loadingEl.hidden = false;
+    }
+    function hideLoading() {
+        if (loadingEl) loadingEl.hidden = true;
+    }
 
     // ---- runtime module: fetch, gunzip, compile ONCE ---------------------
     var RUNTIME_WASM = "runtime/daslang_static.wasm.gz";
@@ -263,6 +291,7 @@
         destroyFrame();
         ready = false;
         frameUsed = false;
+        showLoading();
         bTest.disabled = true;
         bPlay.disabled = true;
         bStop.disabled = true;
@@ -343,12 +372,19 @@
                 bStop.disabled = false;
             } else {
                 status("runtime ready");
+                var alreadyStarted = requestedStarted;
                 startRequestedMode();
+                if (alreadyStarted) hideLoading();
             }
             break;
         case "stdout": line(m.text); break;
         case "stderr": line(m.text, "err"); break;
-        case "fps": fpsEl.textContent = m.value ? m.value.toFixed(0) + " fps" : ""; break;
+        case "fps":
+            // A positive frame rate means the game actually drew, not just
+            // that the runtime finished booting.
+            if (m.value > 0) hideLoading();
+            fpsEl.textContent = m.value ? m.value.toFixed(0) + " fps" : "";
+            break;
         case "exit":
             line("[program exited with code " + m.code + "]",
                  m.code === 0 ? "ok" : "err");
@@ -356,6 +392,7 @@
             bTest.disabled = false;
             bPlay.disabled = false;
             status("");
+            hideLoading();
             break;
         case "aborted":
             line("[aborted] " + m.message, "err");
@@ -363,6 +400,7 @@
             bTest.disabled = false;
             bPlay.disabled = false;
             status("");
+            hideLoading();
             break;
         }
     });
