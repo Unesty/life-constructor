@@ -26,6 +26,8 @@ with zipfile.ZipFile(path) as z:
         "assets/game/main.das",
         "assets/game/game_shared.das",
         "assets/maze/app.das",
+        "assets/maze/maze_sim.das",
+        "assets/maze/maze_render.das",
     ]
     missing = [n for n in required if n not in names]
     assert not missing, "missing APK entries: %s" % missing

@@ -74,7 +74,7 @@ copy(os.path.join(HERE, "EDIT_DASCRIPT.txt"), os.path.join(OUT, "EDIT_DASCRIPT.t
 total += 1
 
 # 4. the game tree
-for d in ("engine", "game", "models", "sounds"):
+for d in ("engine", "game", "maze", "models", "sounds"):
     total += copy_dir(os.path.join(WS, d), os.path.join(OUT, d), None)
 
 # 5. desktop-host smoke support (REMOVED before the APK is assembled):
@@ -106,6 +106,7 @@ must = [
     "modules/dasGlsl/glsl/glsl_internal.das",
     "modules/dasAudio/audio/audio_boost.das",
     "engine/app.das", "engine/render.das", "engine/sound.das",
+    "game/main.das", "maze/maze_sim.das", "maze/maze_render.das",
     "sounds/voice_shoot.wav",
 ]
 missing = [m for m in must if not os.path.exists(os.path.join(OUT, m))]

@@ -21,7 +21,19 @@ NSRC="${1:-${ANDROID_APK_SRC:-$A/apk_src}}"
 ASRC="${2:-${ANDROID_APK_SRC:-$A/apk_src}}"
 LIBABI="${3:-arm64-v8a}"
 OUTAPK="${4:-${ANDROID_APK_OUTPUT:-$WS/release/onetri-android.apk}}"
-KEYTOOL="${KEYTOOL:-keytool}"
+KEYTOOL="${KEYTOOL:-}"
+if [ -z "$KEYTOOL" ]; then
+  KEYTOOL="$(command -v keytool || true)"
+fi
+if [ -z "$KEYTOOL" ] && [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/keytool" ]; then
+  KEYTOOL="$JAVA_HOME/bin/keytool"
+fi
+if [ -z "$KEYTOOL" ]; then
+  for cand in /usr/lib/jvm/*/bin/keytool; do
+    if [ -x "$cand" ]; then KEYTOOL="$cand"; break; fi
+  done
+fi
+[ -n "$KEYTOOL" ] || { echo "keytool not found (install a JDK)" >&2; exit 1; }
 mkdir -p "$OUT" "$(dirname "$OUTAPK")"
 
 # 1. APK assets = staged assets MINUS the desktop smoke-test helpers
