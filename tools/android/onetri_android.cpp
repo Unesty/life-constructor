@@ -241,6 +241,36 @@ static bool egl_init_for_window() {
     return true;
 }
 
+#ifdef ONETRI_DEBUG_PROBE
+// Read the back buffer a few times per second so a "black screen" can be
+// distinguished from "nothing was drawn" and from "drawn but not shown".
+static void probe_frame() {
+    static int frame_no = 0;
+    if ((frame_no++ % 60) != 0) return;
+    GLint vp[4] = {0, 0, 0, 0};
+    glGetIntegerv(GL_VIEWPORT, vp);
+    if (vp[2] <= 0 || vp[3] <= 0) {
+        LOGI("probe frame=%d bad viewport=%d,%d %dx%d", frame_no - 1,
+             vp[0], vp[1], vp[2], vp[3]);
+        return;
+    }
+    std::vector<unsigned char> px(size_t(vp[2]) * size_t(vp[3]) * 4);
+    glReadPixels(vp[0], vp[1], vp[2], vp[3], GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    uint64_t nonblack = 0;
+    int maxc = 0;
+    for (size_t i = 0; i < px.size(); i += 4) {
+        int m = px[i] > px[i + 1] ? px[i] : px[i + 1];
+        if (px[i + 2] > m) m = px[i + 2];
+        if (m > 16) nonblack++;
+        if (m > maxc) maxc = m;
+    }
+    LOGI("probe frame=%d viewport=%d,%d %dx%d nonblack=%llu/%d max=%d err=0x%x",
+         frame_no - 1, vp[0], vp[1], vp[2], vp[3],
+         (unsigned long long)nonblack, vp[2] * vp[3], maxc,
+         (unsigned)glGetError());
+}
+#endif
+
 static void egl_kill_surface() {
     if (g_dpy != EGL_NO_DISPLAY) {
         eglMakeCurrent(g_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
@@ -428,6 +458,9 @@ static void ot_glfw_swap_buffers(GLFWwindow *) {
         usleep(20000);
     }
     if (onetri::g_egl_ok && onetri::g_dpy != EGL_NO_DISPLAY && onetri::g_sfc != EGL_NO_SURFACE) {
+#ifdef ONETRI_DEBUG_PROBE
+        onetri::probe_frame();
+#endif
 #ifdef ONETRI_EMU_SELFTEST
         // emulator self-test scaffolding: in-game framebuffer shots, a
         // deterministic 45 s sim-tap (title -> catching), swap logging

@@ -20,6 +20,10 @@ for i in $(seq 1 90); do
   fi
   sleep 2
 done
+# Capture the composited screen too: reaching "ONETRI ready" proves the
+# renderer initialized, not that pixels made it to the display.
+sleep 3
+adb exec-out screencap -p > "${GITHUB_WORKSPACE:-.}/android-screen.png" 2>/dev/null || true
 adb logcat -d > "$LOG" 2>/dev/null || true
 printf '%s\n' "$log" | grep -E 'onetri|AndroidRuntime|FATAL' | tail -120 || true
 if [ "$ok" = 1 ]; then
