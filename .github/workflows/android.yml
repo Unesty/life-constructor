@@ -36,7 +36,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
+        with:
+          # The runner image already ships the SDK; skip the action's
+          # default package install (the old v3 default names the
+          # discontinued "tools" package and fails).
+          packages: ''
 
       - name: Install Android SDK, build-tools and NDK
         run: |
