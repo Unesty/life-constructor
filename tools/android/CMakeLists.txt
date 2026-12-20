@@ -52,11 +52,9 @@ target_include_directories(dasstbimage PRIVATE
 target_compile_options(dasstbimage PRIVATE -w)
 
 add_library(onetri SHARED onetri_android.cpp)
-# The emulator CI build reads back the framebuffer to diagnose rendering
-# regressions; the phone builds stay free of that per-frame debug cost.
-if(ANDROID_ABI STREQUAL "x86_64")
-    target_compile_definitions(onetri PRIVATE ONETRI_DEBUG_PROBE)
-endif()
+# Read the framebuffer back a few times so rendering regressions (a black
+# screen) are visible in logcat on every build, including the phone APK.
+target_compile_definitions(onetri PRIVATE ONETRI_DEBUG_PROBE)
 # NativeActivity looks ANativeActivity_onCreate up by name at load time;
 # nothing references it, so force the glue object into the link
 target_link_options(onetri PRIVATE "-uANativeActivity_onCreate")

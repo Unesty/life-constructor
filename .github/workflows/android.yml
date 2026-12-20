@@ -125,5 +125,6 @@ jobs:
           path: |
             android-launch-log.txt
             android-screen.png
+            android-screen-resumed.png
           if-no-files-found: warn
           retention-days: 30

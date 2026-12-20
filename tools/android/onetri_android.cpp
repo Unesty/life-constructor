@@ -117,6 +117,7 @@ static EGLContext g_ctx = EGL_NO_CONTEXT;
 static EGLSurface g_sfc = EGL_NO_SURFACE;
 static Display *g_xd = nullptr;
 static Window g_xw = 0;
+static int g_hwin_w = 1280, g_hwin_h = 800;
 static int g_hframe = 0;   // frames since present started
 #endif
 static bool g_touch_down = false;
@@ -137,11 +138,11 @@ static void glh_save_shot() {
     snprintf(name, sizeof(name), "/home/user/onetri/verify/glharness_%03d.ppm", g_hframe / 100);
     FILE *f = fopen(name, "wb");
     if (!f) return;
-    std::vector<uint8_t> px(size_t(GAME_W) * GAME_H * 4);
-    glReadPixels(0, 0, GAME_W, GAME_H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-    fprintf(f, "P6\n%d %d\n255\n", GAME_W, GAME_H);
-    std::vector<uint8_t> rgb(size_t(GAME_W) * GAME_H * 3);
-    for (int i = 0; i < GAME_W * GAME_H; i++) {
+    std::vector<uint8_t> px(size_t(g_hwin_w) * g_hwin_h * 4);
+    glReadPixels(0, 0, g_hwin_w, g_hwin_h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    fprintf(f, "P6\n%d %d\n255\n", g_hwin_w, g_hwin_h);
+    std::vector<uint8_t> rgb(size_t(g_hwin_w) * g_hwin_h * 3);
+    for (int i = 0; i < g_hwin_w * g_hwin_h; i++) {
         rgb[i*3+0] = px[i*4+0]; rgb[i*3+1] = px[i*4+1]; rgb[i*3+2] = px[i*4+2];
     }
     fwrite(rgb.data(), 1, rgb.size(), f);
@@ -162,7 +163,13 @@ static bool egl_init_for_window() {
         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE };
     EGLConfig cfg; EGLint n = 0;
     if (!eglChooseConfig(g_dpy, cfg_attr, &cfg, 1, &n) || n < 1) { fprintf(stderr, "GLH: no config\n"); return false; }
-    g_xw = XCreateSimpleWindow(g_xd, DefaultRootWindow(g_xd), 0, 0, GAME_W, GAME_H, 0, 0, 0);
+    if (const char * ws = getenv("GLH_WIN")) {
+        int w = 0, h = 0;
+        if (sscanf(ws, "%dx%d", &w, &h) == 2 && w > 0 && h > 0) {
+            g_hwin_w = w; g_hwin_h = h;
+        }
+    }
+    g_xw = XCreateSimpleWindow(g_xd, DefaultRootWindow(g_xd), 0, 0, g_hwin_w, g_hwin_h, 0, 0, 0);
     XMapWindow(g_xd, g_xw); XFlush(g_xd);
     g_sfc = eglCreateWindowSurface(g_dpy, cfg, (EGLNativeWindowType)g_xw, nullptr);
     if (g_sfc == EGL_NO_SURFACE) { fprintf(stderr, "GLH: surface fail 0x%x\n", eglGetError()); return false; }
@@ -184,6 +191,7 @@ static android_app *g_app = nullptr;
 static EGLDisplay g_dpy = EGL_NO_DISPLAY;
 static EGLContext g_ctx = EGL_NO_CONTEXT;
 static EGLSurface g_sfc = EGL_NO_SURFACE;
+static EGLConfig g_cfg = nullptr;
 static bool g_egl_ok = false;
 static int g_win_w = 0, g_win_h = 0;
 static int g_vp_x = 0, g_vp_y = 0, g_vp_w = 0, g_vp_h = 0; // letterbox viewport
@@ -211,33 +219,82 @@ static void compute_viewport() {
     g_vp_y = (g_win_h - g_vp_h) / 2;
 }
 
-static bool egl_init_for_window() {
-    if (g_egl_ok) return true;
-    if (!g_app || !g_app->window) return false;
-    g_dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    if (g_dpy == EGL_NO_DISPLAY) return false;
-    if (!eglInitialize(g_dpy, nullptr, nullptr)) return false;
+static bool egl_choose_config(EGLConfig *out_cfg, int samples) {
     const EGLint cfg_attr[] = {
         EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
         EGL_SURFACE_TYPE, EGL_WINDOW_BIT,
         EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
+        EGL_SAMPLE_BUFFERS, samples > 0 ? 1 : 0,
+        EGL_SAMPLES, samples,
         EGL_NONE };
     EGLConfig cfg = nullptr;
     EGLint n = 0;
     if (!eglChooseConfig(g_dpy, cfg_attr, &cfg, 1, &n) || n < 1) return false;
-    const EGLint ctx_attr[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
-    g_ctx = eglCreateContext(g_dpy, cfg, EGL_NO_CONTEXT, ctx_attr);
-    if (g_ctx == EGL_NO_CONTEXT) return false;
-    g_sfc = eglCreateWindowSurface(g_dpy, cfg, g_app->window, nullptr);
-    if (g_sfc == EGL_NO_SURFACE) return false;
-    if (!eglMakeCurrent(g_dpy, g_sfc, g_sfc, g_ctx)) return false;
+    *out_cfg = cfg;
+    return true;
+}
+
+static bool egl_init_for_window() {
+    if (g_egl_ok) return true;
+    if (!g_app || !g_app->window) return false;
+    if (g_dpy == EGL_NO_DISPLAY) {
+        g_dpy = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+        if (g_dpy == EGL_NO_DISPLAY) return false;
+        if (!eglInitialize(g_dpy, nullptr, nullptr)) return false;
+    }
+    if (g_ctx == EGL_NO_CONTEXT) {
+        // The game requests 16x MSAA. Ask the driver for it, then fall back
+        // to 4x and finally to a non-multisampled window config on GPUs that
+        // do not expose a 16-sample config.
+        EGLConfig cfg = nullptr;
+        int requested_samples = 16;
+        if (!egl_choose_config(&cfg, 16)) {
+            requested_samples = 4;
+            if (!egl_choose_config(&cfg, 4)) {
+                requested_samples = 0;
+                if (!egl_choose_config(&cfg, 0)) return false;
+            }
+        }
+        g_cfg = cfg;
+        EGLint actual_samples = 0;
+        eglGetConfigAttrib(g_dpy, g_cfg, EGL_SAMPLES, &actual_samples);
+        const EGLint ctx_attr[] = { EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE };
+        g_ctx = eglCreateContext(g_dpy, g_cfg, EGL_NO_CONTEXT, ctx_attr);
+        if (g_ctx == EGL_NO_CONTEXT) {
+            LOGE("eglCreateContext failed err=0x%x", (unsigned)eglGetError());
+            return false;
+        }
+        LOGI("egl context created msaa=%d (requested %d)",
+             (int)actual_samples, requested_samples);
+    }
+    // The NativeActivity window is destroyed when the app goes to the
+    // background. Recreate only the EGLSurface and keep the EGLContext (and
+    // therefore the game's shaders, VAO and VBO) alive across that round
+    // trip; destroying the context here leaves the engine drawing with
+    // deleted GL objects and a permanent black screen after resume.
+    if (g_sfc != EGL_NO_SURFACE) {
+        eglDestroySurface(g_dpy, g_sfc);
+        g_sfc = EGL_NO_SURFACE;
+    }
+    g_sfc = eglCreateWindowSurface(g_dpy, g_cfg, g_app->window, nullptr);
+    if (g_sfc == EGL_NO_SURFACE) {
+        LOGE("eglCreateWindowSurface failed err=0x%x", (unsigned)eglGetError());
+        return false;
+    }
+    if (!eglMakeCurrent(g_dpy, g_sfc, g_sfc, g_ctx)) {
+        LOGE("eglMakeCurrent failed err=0x%x", (unsigned)eglGetError());
+        return false;
+    }
+    eglSwapInterval(g_dpy, 1);
     g_win_w = ANativeWindow_getWidth(g_app->window);
     g_win_h = ANativeWindow_getHeight(g_app->window);
     compute_viewport();
     g_egl_ok = true;
     glViewport(g_vp_x, g_vp_y, g_vp_w, g_vp_h);
-    LOGI("egl ready win=%dx%d viewport=%d,%d %dx%d",
-         g_win_w, g_win_h, g_vp_x, g_vp_y, g_vp_w, g_vp_h);
+    LOGI("egl ready win=%dx%d viewport=%d,%d %dx%d renderer=%s version=%s",
+         g_win_w, g_win_h, g_vp_x, g_vp_y, g_vp_w, g_vp_h,
+         glGetString(GL_RENDERER) ? (const char *)glGetString(GL_RENDERER) : "?",
+         glGetString(GL_VERSION) ? (const char *)glGetString(GL_VERSION) : "?");
     return true;
 }
 
@@ -272,12 +329,18 @@ static void probe_frame() {
 #endif
 
 static void egl_kill_surface() {
+    // The NativeActivity window is gone while the app is in the
+    // background, but the EGLContext (and all game GL objects) must survive
+    // until the process dies. Only drop the window surface here.
     if (g_dpy != EGL_NO_DISPLAY) {
         eglMakeCurrent(g_dpy, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-        if (g_sfc != EGL_NO_SURFACE) { eglDestroySurface(g_dpy, g_sfc); g_sfc = EGL_NO_SURFACE; }
-        if (g_ctx != EGL_NO_CONTEXT) { eglDestroyContext(g_dpy, g_ctx); g_ctx = EGL_NO_CONTEXT; }
+        if (g_sfc != EGL_NO_SURFACE) {
+            eglDestroySurface(g_dpy, g_sfc);
+            g_sfc = EGL_NO_SURFACE;
+        }
     }
     g_egl_ok = false;
+    LOGI("egl surface released (context kept)");
 }
 
 // pump activity/input events without blocking; called from the game's
@@ -324,10 +387,24 @@ static int32_t on_input(android_app *, AInputEvent *ev) {
 static void on_cmd(android_app *, int32_t cmd) {
     switch (cmd) {
     case APP_CMD_INIT_WINDOW:
+        LOGI("lifecycle INIT_WINDOW");
         if (!egl_init_for_window()) LOGE("egl init failed");
         break;
     case APP_CMD_TERM_WINDOW:
+        LOGI("lifecycle TERM_WINDOW");
         egl_kill_surface();
+        break;
+    case APP_CMD_PAUSE:
+        LOGI("lifecycle PAUSE");
+        break;
+    case APP_CMD_RESUME:
+        LOGI("lifecycle RESUME");
+        break;
+    case APP_CMD_STOP:
+        LOGI("lifecycle STOP");
+        break;
+    case APP_CMD_DESTROY:
+        LOGI("lifecycle DESTROY");
         break;
     default: break;
     }
@@ -429,6 +506,10 @@ static void ot_glfw_swap_buffers(GLFWwindow *) {
     static int shot3 = getenv("GLH_SHOT3") ? atoi(getenv("GLH_SHOT3")) : -1;
     static int end_f = getenv("GLH_END")   ? atoi(getenv("GLH_END"))   : 380;
     onetri::g_hframe++;
+    // host verification usually runs unthrottled; GLH_REALTIME makes the
+    // game's time-based opening/menu animations reach the same states a
+    // phone shows.
+    if (getenv("GLH_REALTIME")) usleep(16000);
     // shot the title (scan on), then (late) the scan-off title with the
     // idle spinner, tap LEFT (=> catching), shot the catching scene
     if (onetri::g_hframe == shot1 || onetri::g_hframe == shot2 || onetri::g_hframe == shot3)
@@ -452,8 +533,11 @@ static void ot_glfw_swap_buffers(GLFWwindow *) {
 #elif defined(ONETRI_DESKTOP_HARNESS)
     onetri::poll_once();
 #else
-    // while the surface is away (activity paused) wait, still pumping events
-    for (int i = 0; i < 500 && !onetri::g_egl_ok && !onetri::g_user_close; i++) {
+    // while the surface is away (activity paused) wait, still pumping events.
+    // Do not call into GL while the app is in the background: some mobile
+    // drivers assume a current context and crash/misrender otherwise.
+    while (!onetri::g_egl_ok && !onetri::g_user_close
+           && !(onetri::g_app && onetri::g_app->destroyRequested)) {
         onetri::poll_once();
         usleep(20000);
     }
@@ -517,8 +601,15 @@ static int ot_glfw_get_key(GLFWwindow *, int key) {
 }
 static void ot_glfw_destroy_window(GLFWwindow *) {}
 static void ot_glfw_get_framebuffer_size(GLFWwindow *, int *w, int *h) {
-    if (w) *w = onetri::GAME_W;
-    if (h) *h = onetri::GAME_H;
+#ifdef ONETRI_GL_HARNESS
+    if (w) *w = onetri::g_hwin_w;
+    if (h) *h = onetri::g_hwin_h;
+#else
+    // the game asks for the real drawable size; its logical 1280x800
+    // coordinates are letterboxed by the renderer/native host.
+    if (w) *w = onetri::g_win_w > 0 ? onetri::g_win_w : onetri::GAME_W;
+    if (h) *h = onetri::g_win_h > 0 ? onetri::g_win_h : onetri::GAME_H;
+#endif
 }
 
 class Module_glfw : public Module {

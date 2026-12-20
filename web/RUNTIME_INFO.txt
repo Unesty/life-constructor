@@ -1,12 +1,12 @@
 # OneTri web runtime - daslang playground build
 js_url: https://daslang.io/playground/daslang_static.js
 wasm_url: https://daslang.io/playground/daslang_static.wasm
-js_sha256: abe56bf7988d4f435686314938ffc2e7a5ce143e23690298c3ad3ca1f3749266
-wasm_sha256: 8e7ddfef9a482134841b3c038d26c9c28aeabbdcb5d726fa098acada6542347b
-wasm_bytes: 42979081
-wasm_gz_bytes: 8754006
-web_js_sha256: 9686db33795360814b646f0d409402f09279e8ed6ad4c5b8011ff6de840af158
-web_wasm_sha256: 589517722f65030682ca795635cb6eb62014d8ad9ac78d19073e71a36e1d9f13
+js_sha256: 0722e3af2096e683fe341ff97975a0ab898f8d9576382f3bcdd0c6a39397dcc2
+wasm_sha256: ccfcea81e220d11057dac795cb1e7659050c81d74e75f2496dfe712a14e45ea7
+wasm_bytes: 43015946
+wasm_gz_bytes: 8761737
+web_js_sha256: e143795e98cc1a160c740179c85ed8b9d3629d530b5081a7269a55cb5a581bcb
+web_wasm_sha256: e2b2f8fef62d4cebc2aadedf2dc392519d67b6daa7c7820a60c2260fb640febf
 memory: non-shared (no SharedArrayBuffer)
 threads: disabled (cooperative JSPI main-thread runtime)
 jspi_swap_import: nh

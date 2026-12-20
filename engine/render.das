@@ -28,9 +28,16 @@ require math
 let SCR_W = 1280
 let SCR_H = 800
 // the REAL framebuffer size the host window gave us (set through
-// I3.viewport; the pen and the dumps follow it)
+// I3.viewport; the pen and the dumps follow it). The game itself is
+// always authored in the logical 1280x800 space above; on a differently
+// shaped surface the picture is letterboxed into rimpl_vp_* instead of
+// being stretched or clipped.
 var rimpl_fb_w = SCR_W
 var rimpl_fb_h = SCR_H
+var rimpl_vp_x = 0
+var rimpl_vp_y = 0
+var rimpl_vp_w = SCR_W
+var rimpl_vp_h = SCR_H
 
 // background clear color (games set it through I3.bg; default black)
 var rimpl_bg_r = 0.0
@@ -125,6 +132,15 @@ def rimpl_init(backend : int) {
 def rimpl_frame_begin {
     poly_frames ++
     if (r_backend == 1) {
+        // Clear the whole drawable first: the areas outside the logical
+        // 16:10 picture must be stable black bars, not leftovers from the
+        // previous frame (or uninitialized surface memory on a phone).
+        if (rimpl_vp_x != 0 || rimpl_vp_y != 0 || rimpl_vp_w != rimpl_fb_w || rimpl_vp_h != rimpl_fb_h) {
+            glViewport(0, 0, rimpl_fb_w, rimpl_fb_h)
+            glClearColor(0.0, 0.0, 0.0, 1.0)
+            glClear(GL_COLOR_BUFFER_BIT)
+        }
+        glViewport(rimpl_vp_x, rimpl_vp_y, rimpl_vp_w, rimpl_vp_h)
         glClearColor(rimpl_bg_r, rimpl_bg_g, rimpl_bg_b, 1.0)
         glClear(GL_COLOR_BUFFER_BIT)
     }
@@ -227,9 +243,25 @@ def r_gl_dump(path : string) {
 }
 
 def rimpl_viewport(w, h : int) {
-    glViewport(0, 0, w, h)
-    rimpl_fb_w = w
-    rimpl_fb_h = h
+    rimpl_fb_w = w > 0 ? w : SCR_W
+    rimpl_fb_h = h > 0 ? h : SCR_H
+    // Fit the fixed logical 1280x800 image inside the real drawable.
+    // glViewport uses bottom-left coordinates, exactly like the touch
+    // mapping in the native host, so both use the same centered origin.
+    let sx = float(rimpl_fb_w) / float(SCR_W)
+    let sy = float(rimpl_fb_h) / float(SCR_H)
+    let s = min(sx, sy)
+    rimpl_vp_w = int(floor(float(SCR_W) * s))
+    rimpl_vp_h = int(floor(float(SCR_H) * s))
+    if (rimpl_vp_w < 1) {
+        rimpl_vp_w = 1
+    }
+    if (rimpl_vp_h < 1) {
+        rimpl_vp_h = 1
+    }
+    rimpl_vp_x = (rimpl_fb_w - rimpl_vp_w) / 2
+    rimpl_vp_y = (rimpl_fb_h - rimpl_vp_h) / 2
+    glViewport(rimpl_vp_x, rimpl_vp_y, rimpl_vp_w, rimpl_vp_h)
 }
 
 // host plumbing for the -shot CLI (games never touch the internals)
